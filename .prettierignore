@@ -1,0 +1,6 @@
+dist
+public/vendor
+pnpm-lock.yaml
+.claude
+test-results
+playwright-report

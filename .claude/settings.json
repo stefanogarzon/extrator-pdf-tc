@@ -1,0 +1,7 @@
+{
+  "skillOverrides": {
+    "anthropic-skills:sr-screening": "off",
+    "anthropic-skills:literature-review": "off",
+    "escrita-cientifica": "off"
+  }
+}

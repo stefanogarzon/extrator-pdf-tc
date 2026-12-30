@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/vendor/
+test-results/
+playwright-report/
+.DS_Store
+# Real reports and their answer keys never enter the repo
+*.pdf
+local/
