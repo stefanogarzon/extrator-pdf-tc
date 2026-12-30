@@ -16,6 +16,10 @@ system.** Read it whole before editing. Sections 1 to 4 are all you need to inte
 | `src/` | Source. `src/core/dictionary.ts` holds the wording of the reports. |
 | `src/app/` | Demo screen in React. Not part of the library; useful as a model for the review screen. |
 
+`lib/`, `public/vendor/` and `examples/` are built files. They come in the zip, not in the git repository. In a clone,
+run `pnpm install && pnpm build:lib` first. To get the zip with the examples: `pnpm exec playwright install chromium`,
+then `pnpm run package`.
+
 ## 2. Integrate
 
 First find out in the host system: package manager, bundler, folder of static files, where the PDF comes from, and
@@ -115,6 +119,11 @@ The library sets the global `workerSrc` of pdf.js, which matters if the host alr
 - The rules were written from seven reports in four layouts, and checked only against those. Check new layouts against
   the PDF before trusting them.
 - Inside 3mensio figures only the two implant angles are read. Calcium volume is not.
+- `found` means that the text layer of the PDF holds the value, not that the page shows it. A scan stored as a 1-bit
+  mask or in several strips, with a text layer made by another OCR, is not recognised as a scan yet and can come as
+  `found`. Keep the PDF beside the values when a person reviews them.
+- There is no limit on the size of a PDF. A crafted file can freeze the tab, or the process in Node: do not run
+  `core` on files from untrusted senders in a shared server without a time and memory limit.
 - OCR takes a few seconds per scan. Text reports take a fraction of a second.
 
 ## 7. Change the rules
