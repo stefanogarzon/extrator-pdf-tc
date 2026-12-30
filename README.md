@@ -133,7 +133,14 @@ How a value is read: `pdf/native.ts` or `ocr.ts` gives words with coordinates; `
 `core/extract.ts` binds each value to a structure by label, column and heading; `core/phrases.ts` reads text fields;
 `core/figures.ts` the angles; `core/resolve.ts` gives one result per field.
 
-## 8. Fields
+## 8. License
+
+Apache License 2.0 (`LICENSE`, `NOTICE`). Components in `public/vendor/` keep their own licenses, listed in
+`THIRD_PARTY.md`. Keep these files and the `LICENSE*` files of `vendor/` when you redistribute.
+
+The software is provided "as is", without warranty. It is not a certified medical device.
+
+## 9. Fields
 
 | `field` | Group | Label |
 |---|---|---|

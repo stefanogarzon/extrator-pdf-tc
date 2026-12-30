@@ -13,6 +13,7 @@ const pdfjs = dirname(require.resolve("pdfjs-dist/package.json"));
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "tesseract"), { recursive: true });
 cpSync(join(tesseract, "dist/worker.min.js"), join(out, "tesseract/worker.min.js"));
+cpSync(join(tesseract, "dist/worker.min.js.LICENSE.txt"), join(out, "tesseract/worker.min.js.LICENSE.txt"));
 cpSync(join(core, "tesseract-core-simd-lstm.wasm.js"), join(out, "tesseract/tesseract-core-simd-lstm.wasm.js"));
 cpSync(
   join(root, "node_modules/@tesseract.js-data/por/4.0.0_best_int/por.traineddata.gz"),

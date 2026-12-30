@@ -1,7 +1,7 @@
 {
   "name": "extrator-pdf-tc",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "dependencies": {
     "pdfjs-dist": "6.5.438",
@@ -52,6 +52,10 @@
   },
   "files": [
     "lib",
-    "public/vendor"
-  ]
+    "public/vendor",
+    "licenses",
+    "NOTICE",
+    "THIRD_PARTY.md"
+  ],
+  "license": "Apache-2.0"
 }
