@@ -70,6 +70,17 @@ describe("OCR readings", () => {
       best: { value: [195], warnings: ["Pode ser 19,5"] },
     });
   });
+  it("keeps the area an area when OCR spoils the unit", () => {
+    const both = (text: string) => read([[[50, text]]], "ocr").filter((r) => r.best);
+    expect(both("Área/perímetro do anel 447mMm?2/76mm")).toMatchObject([
+      { field: "annulus.area", best: { value: [447] } },
+      { field: "annulus.perimeter", best: { value: [76] } },
+    ]);
+    expect(both("Área/perímetro do anel 447mm/76mm")).toMatchObject([
+      { field: "annulus.area", status: "ambiguous", best: { value: [447], warnings: ["Área lida sem mm²"] } },
+      { field: "annulus.perimeter", status: "confirm", best: { value: [76] } },
+    ]);
+  });
   it("marks a repaired digit", () => {
     expect(ocr("Junção sinotubular: 29,Sx28mm")).toMatchObject({ status: "ambiguous", field: "stj.min" });
   });

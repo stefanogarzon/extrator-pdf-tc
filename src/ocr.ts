@@ -1,7 +1,7 @@
 import { createWorker, PSM, type Worker } from "tesseract.js";
+import { asset } from "./assets";
 import type { Box, PageText, Word } from "./core/types";
 
-const VENDOR = new URL("vendor/", document.baseURI).href;
 export const OCR_SCALE = 300 / 72;
 
 let worker: Promise<Worker> | undefined;
@@ -9,13 +9,20 @@ let worker: Promise<Worker> | undefined;
 /** One fixed engine build and one fixed model, both served by the app itself. */
 function getWorker(): Promise<Worker> {
   worker ??= createWorker("por", 1, {
-    workerPath: `${VENDOR}tesseract/worker.min.js`,
-    corePath: `${VENDOR}tesseract/tesseract-core-simd-lstm.wasm.js`,
-    langPath: `${VENDOR}tesseract`,
+    workerPath: asset("tesseract/worker.min.js"),
+    corePath: asset("tesseract/tesseract-core-simd-lstm.wasm.js"),
+    langPath: asset("tesseract"),
     workerBlobURL: false,
     cacheMethod: "none",
   });
   return worker;
+}
+
+/** Frees the OCR engine. The next scan starts it again. */
+export async function closeOcr(): Promise<void> {
+  const running = worker;
+  worker = undefined;
+  await (await running)?.terminate();
 }
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1] ?? 0;

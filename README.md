@@ -1,38 +1,210 @@
 # extrator-pdf-tc
 
-Reads aortic CT reports (PDF) in the browser and extracts the measurements used to plan a TAVI.
-Everything runs on this computer: no server, no network request, nothing stored.
+TypeScript library that reads aortic CT reports (PDF, Portuguese or 3mensio in English) and returns the measurements
+used to plan a TAVI. It runs in the browser: rules plus local OCR, no server, no AI model, no external request.
 
-## Run
+**This file is written for a coding agent (Claude Code) that will connect the library to an existing TypeScript
+system.** Read it whole before editing. Sections 1 to 4 are all you need to integrate.
+
+## 1. What is in the folder
+
+| Path | Use |
+|---|---|
+| `lib/` | Built ES modules and types. Import from here through the package name. |
+| `public/vendor/` | Static files needed at run time: OCR engine, Portuguese model, pdf.js worker (12 MB). |
+| `examples/` | Two invented reports and the values that must come out of them. |
+| `src/` | Source. `src/core/dictionary.ts` holds the wording of the reports. |
+| `src/app/` | Demo screen in React. Not part of the library; useful as a model for the review screen. |
+
+## 2. Integrate
+
+First find out in the host system: package manager, bundler, folder of static files, where the PDF comes from, and
+whether that code runs in the browser. Then:
+
+1. Copy this folder into the host repo (for example `packages/extrator-pdf-tc`) and add it as a dependency:
+   `npm install ./packages/extrator-pdf-tc` or `pnpm add ./packages/extrator-pdf-tc`. Nothing needs to be built.
+2. Copy `public/vendor` to the static folder of the host, so that it is served as `/vendor/`.
+3. Call it from **browser code**:
+
+```ts
+import { configure, extractFromPdf, type FieldResult } from "extrator-pdf-tc";
+
+configure({ assetsUrl: "/vendor/" }); // once, at start-up
+
+export async function readTaviReport(file: File): Promise<FieldResult[]> {
+  return extractFromPdf(await file.arrayBuffer(), ({ message }) => console.log(message));
+}
+```
+
+Next.js or any server rendering: load it only on the client, with `await import("extrator-pdf-tc")` inside an event
+handler or effect of a client component.
+
+## 3. The result
+
+One `FieldResult` per field (types in `lib/core/types.d.ts`):
+
+```json
+{
+  "field": "annulus.area",
+  "status": "found",
+  "best": {
+    "field": "annulus.area", "value": [450], "unit": "mm²", "raw": "4,5 cm²", "source": "native", "confidence": 100,
+    "box": { "page": 1, "x0": 157.6, "y0": 87.7, "x1": 189.2, "y1": 96.7 }, "warnings": []
+  },
+  "others": []
+}
+```
+
+| `status` | Meaning | What the host must do |
+|---|---|---|
+| `found` | Read from the text of the PDF | May fill the form |
+| `confirm` | Read by OCR | Show it beside the PDF and ask a person to confirm |
+| `ambiguous` | Doubtful, or the report has two different values (`others`) | Do not fill in silently; show `best.warnings` and `others` |
+| `missing` | Not in the report, or not recognised. No `best` | Leave empty. Never write 0 |
+
+- `value` is `number[]` in `unit`, or a `string` for text fields and angles (`"RAO 12 CAUD 21"`). cm and cm² arrive
+  converted to mm and mm²; `raw` keeps what was printed.
+- `sinus.diameters` has two or three numbers. Other numeric fields have one.
+- Core fields are always listed, even when missing. The others appear only when the report brings them.
+- `box` is in PDF points from the top left corner of the page, for highlighting.
+
+Rules that must survive the integration, because the values support a clinical decision:
+
+- Store `status` (and whether a person reviewed it) next to every value. Do not drop it when mapping to the host model.
+- Do not turn `confirm` or `ambiguous` into final data without a person looking at the PDF.
+- Do not calculate missing values from others, and do not "fix" a report whose numbers disagree. The library only
+  reports what is written.
+- Reports are patient data: do not log their text, send them to another service or commit them to the repo.
+
+## 4. Check that it works
+
+In the running host, extract both files of `examples/` and compare with `examples/expected.json`, which maps each file
+to `{ field: value }`:
+
+- `text-report.pdf`: every value equal, all with status `found`.
+- `scanned-report.pdf`: exercises the OCR and `vendor/`. No status may be `found`, and every value with status
+  `confirm` must be equal. Some fields may come `ambiguous` or be absent: OCR drops digits, and the library
+  prefers to leave a field out. Getting `annulus.min` 21.4 and `annulus.max` 26.8 shows that the OCR is working.
+
+The network tab must show no request outside the host's own address.
+
+| Symptom | Cause |
+|---|---|
+| 404 or "Setting up fake worker failed" | `vendor/` is not served at `assetsUrl` |
+| Text reports work, scans hang or fail | `vendor/tesseract/` missing, or CSP blocks it |
+| "API version does not match the Worker version" | The host has another `pdfjs-dist`; keep 6.5.438 for this package |
+| `document is not defined` | It is running on the server; see the note on Next.js |
+| `ArrayBuffer` is detached | pdf.js takes over the buffer; pass `buffer.slice(0)` to keep yours |
+| TypeScript does not find the exported types | Use `"moduleResolution": "bundler"` |
+
+Content Security Policy, if the host has one: `script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'`.
+The library sets the global `workerSrc` of pdf.js, which matters if the host already uses pdf.js.
+
+## 5. Other functions
+
+- `openPdf(data)` and `readReport(doc, onProgress, isCancelled)`: the two halves of `extractFromPdf`, to keep the
+  document open for display. `onProgress` gives the native text first and the OCR as it finishes.
+- `closeOcr()`: frees the OCR engine.
+- `FIELDS`: every field with its label and group in Portuguese. `toCsv`, `toJson`, `toText`: exports.
+- `extrator-pdf-tc/core`: the same rules without the DOM, for Node. It reads only PDFs with a text layer: build each
+  page with `readTextLayer(page)`, skip scans with `needsOcr(text, await largestImageShare(page, OPS))`, and pass the
+  pages to `extractReport(pages)`.
+
+## 6. Limits
+
+- The rules were written from seven reports in four layouts, and checked only against those. Check new layouts against
+  the PDF before trusting them.
+- Inside 3mensio figures only the two implant angles are read. Calcium volume is not.
+- OCR takes a few seconds per scan. Text reports take a fraction of a second.
+
+## 7. Change the rules
+
+New wording goes in `src/core/dictionary.ts`, with an invented report that uses it in `tests/fixtures/reports.ts`.
+Sides, minimum/maximum and short acronyms must stay out of the fuzzy list.
 
 ```sh
 pnpm install
-pnpm start        # builds and opens http://127.0.0.1:4319
+pnpm start                                   # demo screen at http://127.0.0.1:4319
+pnpm lint && pnpm typecheck && pnpm test     # needs: pnpm exec playwright install chromium
+pnpm build:lib                               # rebuilds lib/ and public/vendor/
 ```
 
-## How it works
+How a value is read: `pdf/native.ts` or `ocr.ts` gives words with coordinates; `core/layout.ts` makes rows and cells;
+`core/extract.ts` binds each value to a structure by label, column and heading; `core/phrases.ts` reads text fields;
+`core/figures.ts` the angles; `core/resolve.ts` gives one result per field.
 
-1. `src/pdf/native.ts`: words with coordinates from the text layer. A page that is one large image is a scan, and its
-   text layer, if any, is ignored.
-2. `src/ocr.ts`: Tesseract (WASM, fixed build and Portuguese model) for scans and for the angle figures of 3mensio.
-3. `src/core/layout.ts`: rows and cells from the coordinates, corrected for the tilt of a scan.
-4. `src/core/extract.ts`: binds each value to a structure by label, column and heading. `phrases.ts` handles the
-   fields that are text, and `figures.ts` the angles.
-5. `src/core/resolve.ts`: one result per field: `found`, `confirm` (read by OCR), `ambiguous` or `missing`.
+## 8. Fields
 
-To support new wording, edit `src/core/dictionary.ts` and add a report with that wording to `tests/fixtures/reports.ts`.
-
-## Checks
-
-```sh
-pnpm lint && pnpm typecheck && pnpm test
-pnpm validate     # real reports listed in ~/.local/share/extrator-pdf-tc/cases.json
-```
-
-`cases.json` is a list of `{ "id", "file", "expected": { "annulus.area": [450] } }`. The output has field codes and
-values only. Fixtures in the repo are invented.
-
-## Limits
-
-- Calcium volume and other values that exist only inside 3mensio figures are not read, except the two implant angles.
-- The rules were written from seven reports in four layouts. New layouts need a check against the PDF.
+| `field` | Group | Label |
+|---|---|---|
+| `phase` | Exame | Fase do ciclo |
+| `morphology` | Valva | Morfologia da valva |
+| `valveCalcification` | Valva | Calcificação valvar |
+| `agatston` | Valva | Escore de cálcio |
+| `annulus.min` | Anel | Anel: diâmetro mínimo |
+| `annulus.max` | Anel | Anel: diâmetro máximo |
+| `annulus.mean` | Anel | Anel: diâmetro médio |
+| `annulus.diameter` | Anel | Anel: diâmetro (sem especificar) |
+| `annulus.area` | Anel | Anel: área |
+| `annulus.perimeter` | Anel | Anel: perímetro |
+| `annulus.areaDerived` | Anel | Anel: diâmetro derivado da área |
+| `annulus.perimeterDerived` | Anel | Anel: diâmetro derivado do perímetro |
+| `annulus.eccentricity` | Anel | Anel: excentricidade |
+| `lvot.min` | VSVE | VSVE: diâmetro mínimo |
+| `lvot.max` | VSVE | VSVE: diâmetro máximo |
+| `lvot.mean` | VSVE | VSVE: diâmetro médio |
+| `lvot.diameter` | VSVE | VSVE: diâmetro (sem especificar) |
+| `lvot.area` | VSVE | VSVE: área |
+| `lvot.perimeter` | VSVE | VSVE: perímetro |
+| `sinus.left` | Raiz | Seio esquerdo |
+| `sinus.right` | Raiz | Seio direito |
+| `sinus.non` | Raiz | Seio não coronariano |
+| `sinus.diameters` | Raiz | Seios de Valsalva: diâmetros |
+| `sinusHeight` | Raiz | Altura do seio de Valsalva |
+| `stj.min` | Raiz | Junção sinotubular: diâmetro mínimo |
+| `stj.max` | Raiz | Junção sinotubular: diâmetro máximo |
+| `stj.mean` | Raiz | Junção sinotubular: diâmetro médio |
+| `stj.diameter` | Raiz | Junção sinotubular: diâmetro (sem especificar) |
+| `lcaHeight` | Raiz | Altura do tronco da coronária esquerda |
+| `rcaHeight` | Raiz | Altura da coronária direita |
+| `ascending.min` | Raiz | Aorta ascendente: diâmetro mínimo |
+| `ascending.max` | Raiz | Aorta ascendente: diâmetro máximo |
+| `ascending.mean` | Raiz | Aorta ascendente: diâmetro médio |
+| `ascending.diameter` | Raiz | Aorta ascendente: diâmetro (sem especificar) |
+| `ascending40.min` | Raiz | Aorta ascendente 40 mm acima do anel: diâmetro mínimo |
+| `ascending40.max` | Raiz | Aorta ascendente 40 mm acima do anel: diâmetro máximo |
+| `ascending40.mean` | Raiz | Aorta ascendente 40 mm acima do anel: diâmetro médio |
+| `ascending40.diameter` | Raiz | Aorta ascendente 40 mm acima do anel: diâmetro (sem especificar) |
+| `cia.right.min` | Acesso direito | Ilíaca comum direita: diâmetro mínimo |
+| `cia.right.max` | Acesso direito | Ilíaca comum direita: diâmetro máximo |
+| `cia.right.mean` | Acesso direito | Ilíaca comum direita: diâmetro médio |
+| `cia.right.diameter` | Acesso direito | Ilíaca comum direita: diâmetro (sem especificar) |
+| `cia.right.calcification` | Acesso direito | Ilíaca comum direita: calcificação |
+| `eia.right.min` | Acesso direito | Ilíaca externa direita: diâmetro mínimo |
+| `eia.right.max` | Acesso direito | Ilíaca externa direita: diâmetro máximo |
+| `eia.right.mean` | Acesso direito | Ilíaca externa direita: diâmetro médio |
+| `eia.right.diameter` | Acesso direito | Ilíaca externa direita: diâmetro (sem especificar) |
+| `eia.right.calcification` | Acesso direito | Ilíaca externa direita: calcificação |
+| `cfa.right.min` | Acesso direito | Femoral direita: diâmetro mínimo |
+| `cfa.right.max` | Acesso direito | Femoral direita: diâmetro máximo |
+| `cfa.right.mean` | Acesso direito | Femoral direita: diâmetro médio |
+| `cfa.right.diameter` | Acesso direito | Femoral direita: diâmetro (sem especificar) |
+| `cfa.right.calcification` | Acesso direito | Femoral direita: calcificação |
+| `cia.left.min` | Acesso esquerdo | Ilíaca comum esquerda: diâmetro mínimo |
+| `cia.left.max` | Acesso esquerdo | Ilíaca comum esquerda: diâmetro máximo |
+| `cia.left.mean` | Acesso esquerdo | Ilíaca comum esquerda: diâmetro médio |
+| `cia.left.diameter` | Acesso esquerdo | Ilíaca comum esquerda: diâmetro (sem especificar) |
+| `cia.left.calcification` | Acesso esquerdo | Ilíaca comum esquerda: calcificação |
+| `eia.left.min` | Acesso esquerdo | Ilíaca externa esquerda: diâmetro mínimo |
+| `eia.left.max` | Acesso esquerdo | Ilíaca externa esquerda: diâmetro máximo |
+| `eia.left.mean` | Acesso esquerdo | Ilíaca externa esquerda: diâmetro médio |
+| `eia.left.diameter` | Acesso esquerdo | Ilíaca externa esquerda: diâmetro (sem especificar) |
+| `eia.left.calcification` | Acesso esquerdo | Ilíaca externa esquerda: calcificação |
+| `cfa.left.min` | Acesso esquerdo | Femoral esquerda: diâmetro mínimo |
+| `cfa.left.max` | Acesso esquerdo | Femoral esquerda: diâmetro máximo |
+| `cfa.left.mean` | Acesso esquerdo | Femoral esquerda: diâmetro médio |
+| `cfa.left.diameter` | Acesso esquerdo | Femoral esquerda: diâmetro (sem especificar) |
+| `cfa.left.calcification` | Acesso esquerdo | Femoral esquerda: calcificação |
+| `angle.coplanar` | Implante | Ângulo de implante (3 cúspides) |
+| `angle.overlap` | Implante | Ângulo de sobreposição de cúspides |
+| `membranousSeptum` | Implante | Septo membranoso |

@@ -1,5 +1,5 @@
 import * as pdfjs from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { asset } from "./assets";
 import { ANGLE_LABEL, figureAngle, figureRegions, type AngleReading, type FigureRegion } from "./core/figures";
 import { extractCandidates } from "./core/extract";
 import { sameDigits } from "./core/reread";
@@ -9,9 +9,6 @@ import type { Candidate, FieldResult, PageText } from "./core/types";
 import { crop, CROP_MARGIN, OCR_SCALE, readIsolated, recognise, rereadDigits } from "./ocr";
 import { largestImageShare, needsOcr, readTextLayer } from "./pdf/native";
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-const VENDOR = new URL("vendor/pdfjs/", document.baseURI).href;
-
 export interface Progress {
   fields: FieldResult[];
   message: string;
@@ -19,12 +16,13 @@ export interface Progress {
 }
 
 export async function openPdf(data: ArrayBuffer): Promise<pdfjs.PDFDocumentProxy> {
+  pdfjs.GlobalWorkerOptions.workerSrc = asset("pdfjs/pdf.worker.min.mjs");
   return pdfjs.getDocument({
     data,
-    cMapUrl: `${VENDOR}cmaps/`,
-    standardFontDataUrl: `${VENDOR}standard_fonts/`,
-    wasmUrl: `${VENDOR}wasm/`,
-    iccUrl: `${VENDOR}iccs/`,
+    cMapUrl: asset("pdfjs/cmaps/"),
+    standardFontDataUrl: asset("pdfjs/standard_fonts/"),
+    wasmUrl: asset("pdfjs/wasm/"),
+    iccUrl: asset("pdfjs/iccs/"),
   }).promise;
 }
 
@@ -82,7 +80,7 @@ async function readFigure(canvas: HTMLCanvasElement, region: FigureRegion): Prom
 /** Native text answers at once; OCR pages and figures are added as they finish. */
 export async function readReport(
   doc: pdfjs.PDFDocumentProxy,
-  report: (progress: Progress) => void,
+  report: (progress: Progress) => void = () => undefined,
   cancelled: () => boolean = () => false,
 ): Promise<FieldResult[]> {
   const native: PageText[] = [];
@@ -119,4 +117,17 @@ export async function readReport(
   const fields = resolve(candidates);
   report({ fields, message: "Pronto", done: true });
   return fields;
+}
+
+/** Opens, reads and closes a PDF. Fields read by OCR come as `confirm` or `ambiguous`: a person must check them. */
+export async function extractFromPdf(
+  data: ArrayBuffer,
+  onProgress?: (progress: Progress) => void,
+): Promise<FieldResult[]> {
+  const doc = await openPdf(data);
+  try {
+    return await readReport(doc, onProgress);
+  } finally {
+    await doc.loadingTask.destroy();
+  }
 }

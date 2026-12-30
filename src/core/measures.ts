@@ -9,7 +9,7 @@ export interface Measure {
 
 const NUMBER = String.raw`\d{1,4}(?:[.,]\d{1,2})?`;
 const LENGTH = new RegExp(
-  String.raw`(?<![\d.,])(${NUMBER}(?:\s?(?:mm|cm)?\s?x+\s?${NUMBER}){0,2})\s?(mm|cm)m*(\s?2(?!\d))?(?![a-z])(\s?/\s?m\s?2)?`,
+  String.raw`(?<![\d.,])(${NUMBER}(?:\s?(?:mm|cm)?\s?x+\s?${NUMBER}){0,2})\s?(mm|cm)m*(\s?[?*]?\s?2(?!\d))?(?![a-z])(\s?/\s?m\s?2)?`,
   "g",
 );
 const BARE = new RegExp(String.raw`(?<![\d.,])\d+[.,]\d{1,2}(?![\d%.,])`, "g");

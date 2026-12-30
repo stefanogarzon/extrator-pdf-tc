@@ -18,5 +18,7 @@ cpSync(
   join(root, "node_modules/@tesseract.js-data/por/4.0.0_best_int/por.traineddata.gz"),
   join(out, "tesseract/por.traineddata.gz"),
 );
+mkdirSync(join(out, "pdfjs"), { recursive: true });
+cpSync(join(pdfjs, "build/pdf.worker.min.mjs"), join(out, "pdfjs/pdf.worker.min.mjs"));
 for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"])
   cpSync(join(pdfjs, folder), join(out, "pdfjs", folder), { recursive: true });

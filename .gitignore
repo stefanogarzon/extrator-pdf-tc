@@ -7,3 +7,4 @@ playwright-report/
 # Real reports and their answer keys never enter the repo
 *.pdf
 local/
+lib/

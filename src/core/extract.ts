@@ -210,7 +210,8 @@ function readSegment(
   let pending = false;
   let cursor = 0;
   let labelStart = 0;
-  for (const m of findMeasures(text, ocr)) {
+  for (const read of findMeasures(text, ocr)) {
+    let m = read;
     // "40 mm above the annulus" and "@4mm" are part of a label, not a value.
     if (/^\s*(acima|abaixo|above|below)\b/.test(text.slice(m.end)) || /@\s?$/.test(text.slice(0, m.start))) continue;
     const between = text.slice(cursor, m.start);
@@ -237,6 +238,9 @@ function readSegment(
     }
     if (!concept || !pending) continue;
     if (NOT_A_SIZE.test(fresh.replace(/.*:/, "") || fresh) && !found.length) continue;
+    // "area/perimeter: 454 mm/80 mm" with the square lost: the first value is still the area.
+    const squareLost = m.kind === "length" && quals.join() === "area,perimeter";
+    if (squareLost) m = { ...m, kind: "area" };
     const targets = fieldsFor(concept, side, quals, m);
     // "area/perimeter: 454 mm2/80 mm" leaves the perimeter waiting for the next value.
     pending = m.kind === "area" && quals.includes("perimeter");
@@ -244,7 +248,7 @@ function readSegment(
 
     const words = [...new Set(segment.owner.slice(m.start, m.end))].map((i) => segment.words[i]!);
     const warnings = m.repaired ? ["Dígito corrigido a partir do OCR"] : [];
-    if (m.kind === "length" && quals[quals.length - 1] === "area" && !quals.includes("derived"))
+    if (squareLost || (m.kind === "length" && quals[quals.length - 1] === "area" && !quals.includes("derived")))
       warnings.push("Área lida sem mm²");
     for (const [field, values] of targets) {
       add({
