@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- A label confirmed by a close look no longer hides another deciding word further along its row.
+
 ## 0.3.0
 
 - The words that chose a field are compared with the picture of the page too, not only the value.

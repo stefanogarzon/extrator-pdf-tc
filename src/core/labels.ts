@@ -57,3 +57,50 @@ export function unseenWords(shown: Word[], native: Word[], from: number, to: num
     })
     .map((w) => w.text);
 }
+
+interface LabelRow {
+  label: Word[];
+  /** Words of the text layer on the same row. */
+  native: Word[];
+  /** Where a word that only the picture has would change the field. */
+  from: number;
+  to: number;
+  drift: number;
+}
+
+type Look = () => Promise<Word[]>;
+
+/**
+ * The reason to distrust a label row, or null. The close looks only settle how the label words read:
+ * they do not reach the whole row, so the search for other words never rests on them alone.
+ */
+export async function judgeRow(
+  { label, native, from, to, drift }: LabelRow,
+  row: Word[],
+  looks: { whole: Look; close: Look[] },
+): Promise<string | null> {
+  const problemIn = (shown: Word[]): string | null => {
+    for (const word of label) {
+      const instead = wordInstead(word, shown, drift);
+      if (instead !== null)
+        return `No lugar de "${word.text.slice(0, 30)}" a imagem da página mostra: ${instead.slice(0, 60)}`;
+    }
+    return null;
+  };
+  const readings = [row];
+  const first = problemIn(row);
+  if (first) {
+    const whole = await looks.whole();
+    readings.push(whole);
+    let agrees = problemIn(whole) === null;
+    for (const look of looks.close) {
+      if (agrees) break;
+      const words = await look();
+      readings.push(words);
+      agrees = problemIn(words) === null;
+    }
+    if (!agrees) return first;
+  }
+  const extra = new Set(readings.flatMap((shown) => unseenWords(shown, native, from, to, drift)));
+  return extra.size ? `Só a imagem da página mostra: ${[...extra].join(" ").slice(0, 60)}` : null;
+}

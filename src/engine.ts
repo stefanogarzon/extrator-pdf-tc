@@ -2,7 +2,7 @@ import * as pdfjs from "pdfjs-dist";
 import { asset } from "./assets";
 import { ANGLE_LABEL, figureAngle, figureRegions, type AngleReading, type FigureRegion } from "./core/figures";
 import { extractCandidates } from "./core/extract";
-import { unseenWords, wordInstead } from "./core/labels";
+import { judgeRow } from "./core/labels";
 import { boxOf } from "./core/layout";
 import { Budget, LIMITS, ReportTooLargeError } from "./core/limits";
 import { sameDigits, sameNumbers, sameText } from "./core/reread";
@@ -153,27 +153,16 @@ async function checkLabels(
       const before = verdicts.get(key);
       if (before !== undefined) return before;
       left--;
-      let verdict: string | null = null;
-      for (const look of [
-        () => shown,
-        () => readArea(picture, widen(box, 60), 1),
-        () => readArea(picture, widen(box, DRIFT), 2),
-        () => readArea(picture, widen(box, 60), 1.5),
-        () => readArea(picture, widen(box, 4), 1.5),
-        () => readArea(picture, widen(box, 4), 0.7),
-      ]) {
-        const words = await look();
-        const problem = label
-          .map((w) => ({ w, instead: wordInstead(w, words, DRIFT) }))
-          .find(({ instead }) => instead !== null);
-        if (problem) {
-          verdict ??= `No lugar de "${problem.w.text.slice(0, 30)}" a imagem da página mostra: ${problem.instead!.slice(0, 60)}`;
-          continue;
-        }
-        const extra = unseenWords(words, native, from, to, DRIFT);
-        verdict = extra.length ? `Só a imagem da página mostra: ${extra.join(" ").slice(0, 60)}` : null;
-        break;
-      }
+      const verdict = await judgeRow({ label, native, from, to, drift: DRIFT }, shown, {
+        whole: () => readArea(picture, { ...box, x0: Math.max(0, from), x1: Math.max(to, box.x1) }, 1.5),
+        close: [
+          () => readArea(picture, widen(box, 60), 1),
+          () => readArea(picture, widen(box, DRIFT), 2),
+          () => readArea(picture, widen(box, 60), 1.5),
+          () => readArea(picture, widen(box, 4), 1.5),
+          () => readArea(picture, widen(box, 4), 0.7),
+        ],
+      });
       verdicts.set(key, verdict);
       return verdict;
     };

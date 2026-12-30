@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { toCsv, type Reviewed } from "../../src/core/export";
 import { extractCandidates } from "../../src/core/extract";
 import { Budget, LIMITS, ReportTooLargeError } from "../../src/core/limits";
-import { unseenWords, wordInstead } from "../../src/core/labels";
+import { judgeRow, unseenWords, wordInstead } from "../../src/core/labels";
 import { findMeasures } from "../../src/core/measures";
 import { sameNumbers, sameText } from "../../src/core/reread";
 import { extractReport, resolve } from "../../src/core/resolve";
@@ -278,6 +278,18 @@ describe("label words", () => {
       expect(unseenWords(shown, shown, 0, 300, 14)).toEqual([]);
     },
   );
+  it("a close look that confirms the label does not hide a word further along the row", async () => {
+    const native = line([10, "Femoral"], [60, "direita"]);
+    const row = { label: native, native, from: 0, to: 400, drift: 14 };
+    const close = [() => Promise.resolve(native)];
+    const far = line([200, "superficial"]);
+    const none = () => Promise.resolve([]);
+    // The row was misread, so the label is only confirmed by the close look.
+    expect(await judgeRow(row, far, { whole: none, close })).toMatch(/superficial/);
+    expect(await judgeRow(row, [], { whole: () => Promise.resolve(far), close })).toMatch(/superficial/);
+    expect(await judgeRow(row, [], { whole: none, close })).toBeNull();
+    expect(await judgeRow(row, [], { whole: none, close: [none] })).toMatch(/No lugar de/);
+  });
   it("a label glued to its value is still a label", () => {
     const [phase] = extractCandidates([toPage([[[10, "Fase:75%"]]])]);
     expect(phase).toMatchObject({ field: "phase", value: [75] });
