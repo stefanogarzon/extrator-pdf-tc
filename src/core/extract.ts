@@ -17,8 +17,29 @@ export interface Segment {
   concept: Concept | null;
   hasMeasure: boolean;
   side: "left" | "right" | null;
+  /** The words that gave the concept and the side. */
+  conceptWords: Word[];
+  sideWords: Word[];
   ocr: boolean;
 }
+
+type Span = [start: number, end: number];
+
+const wordsAt = (segment: Pick<Segment, "words" | "owner">, spans: Span[], shift = 0): Word[] =>
+  [...new Set(spans.flatMap(([a, b]) => segment.owner.slice(a + shift, b + shift)))].map((i) => segment.words[i]!);
+
+const spanOf = (text: string, pattern: RegExp | undefined): Span[] => {
+  const match = pattern?.exec(text);
+  return match ? [[match.index, match.index + match[0].length]] : [];
+};
+const conceptSpans = (text: string, concept: Concept | null): Span[] =>
+  concept ? [...spanOf(text, concept.pattern), ...spanOf(text, concept.needs)] : [];
+const sideSpans = (text: string): Span[] => [...spanOf(text, SIDE.right), ...spanOf(text, SIDE.left)];
+/** "Diameter" is left out: it does not choose the field. */
+const qualifierSpans = (text: string): Span[] =>
+  QUALIFIERS.filter(([id]) => id !== "diameter").flatMap(([, pattern]) =>
+    [...text.matchAll(pattern)].map((m): Span => [m.index, m.index + m[0].length]),
+  );
 
 const lastSentence = (text: string) => {
   const cut = [...text.matchAll(/[.;]\s+(?=\D)/g)].pop();
@@ -60,6 +81,8 @@ function buildSegment(words: Word[], row: number): Segment {
     x0: words[0]!.x0,
     hasMeasure: findMeasures(text, ocr).some((m) => m.kind !== "bare"),
     side: sideOf(text),
+    conceptWords: wordsAt({ words, owner }, conceptSpans(text, concept)),
+    sideWords: wordsAt({ words, owner }, sideSpans(text)),
   };
 }
 
@@ -144,7 +167,7 @@ function findContext(
 
 /** Reads the side from a "Right | Left" header when the labels below do not name it. */
 function assignSides(segments: Segment[]): void {
-  let header: { side: "left" | "right"; x: number }[] = [];
+  let header: { side: "left" | "right"; x: number; word: Word }[] = [];
   const rows = new Map<number, Segment[]>();
   for (const s of segments) {
     const row = rows.get(s.row);
@@ -156,13 +179,17 @@ function assignSides(segments: Segment[]): void {
     if (words.length === 2 && words.every((w) => /^(right|left|direit[ao]|esquerd[ao])$/.test(w))) {
       header = row
         .flatMap((s) => s.words)
-        .map((w) => ({ side: sideOf(fold(w.text))!, x: w.x0 }))
+        .map((w) => ({ side: sideOf(fold(w.text))!, x: w.x0, word: w }))
         .sort((a, b) => a.x - b.x);
       continue;
     }
     const sided = row.filter((s) => s.concept?.sided && !s.side);
     if (header.length !== 2) continue;
-    if (sided.length === 2) sided.forEach((s, i) => (s.side = header[i]!.side));
+    if (sided.length === 2)
+      sided.forEach((s, i) => {
+        s.side = header[i]!.side;
+        s.sideWords = [header[i]!.word];
+      });
   }
 }
 
@@ -213,6 +240,9 @@ function readSegment(
   let concept: Concept | null = null;
   let side = segment.side;
   let quals: Qualifier[] = [];
+  let conceptWords: Word[] = [];
+  let sideWords = segment.sideWords;
+  let qualWords: Word[] = [];
   let pending = false;
   let cursor = 0;
   let labelStart = 0;
@@ -234,15 +264,23 @@ function readSegment(
     if (named) {
       [concept, quals, pending] = [named, [], true];
       side = sideOf(scope) ?? segment.side;
+      const shift = m.start - scope.length;
+      conceptWords = wordsAt(segment, conceptSpans(scope, named), shift);
+      sideWords = sideOf(scope) ? wordsAt(segment, sideSpans(scope), shift) : segment.sideWords;
+      qualWords = [];
     } else if (/[.;]\s+\D/.test(between)) concept = found.length ? concept : null;
     if (!concept && found.length) {
       const context = findContext(segments, index, found, resolved);
       if (context) {
         [concept, side] = [context.concept, context.side ?? sideOf(scope)];
+        conceptWords = context.conceptWords;
+        sideWords = context.side ? context.sideWords : wordsAt(segment, sideSpans(scope), m.start - scope.length);
         resolved.set(index, context);
       }
     }
     if (found.length) {
+      const own = wordsAt(segment, qualifierSpans(fresh), m.start - fresh.length);
+      qualWords = found.includes("derived") ? [...qualWords, ...own] : own;
       quals = found.includes("derived") ? [...quals, ...found] : found;
       pending = true;
     }
@@ -260,6 +298,7 @@ function readSegment(
     const warnings = m.repaired ? ["Dígito corrigido a partir do OCR"] : [];
     if (squareLost || (m.kind === "length" && quals[quals.length - 1] === "area" && !quals.includes("derived")))
       warnings.push("Área lida sem mm²");
+    const label = [...new Set([...conceptWords, ...(concept.sided ? sideWords : []), ...qualWords])];
     for (const [field, values] of targets) {
       add({
         field,
@@ -269,6 +308,7 @@ function readSegment(
         source: ocr ? "ocr" : "native",
         confidence: Math.min(...words.map((w) => w.confidence)),
         box: boxOf(words),
+        label,
         warnings: [
           ...warnings,
           ...(ocr ? limitWarning(field, values) : []),

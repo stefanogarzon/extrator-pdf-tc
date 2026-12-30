@@ -1,6 +1,7 @@
+import { EXACT_WORDS, FUZZY_WORDS } from "./dictionary";
 import { boxOf } from "./layout";
 import { limitWarning, type Segment } from "./extract";
-import { fold, trimEnd } from "./text";
+import { canonical, fold, trimEnd } from "./text";
 import type { Candidate, PageText, Unit, Word } from "./types";
 
 const GRADE =
@@ -50,6 +51,10 @@ const RULES: Rule[] = [
   },
 ];
 
+/** Words of a phrase that choose the field; the rest is filling. */
+const ANCHORS = new Set([...FUZZY_WORDS, ...EXACT_WORDS, "fase", "phase", "calcium", "score", "ciclo", "intervalo"]);
+const isAnchor = (word: Word) => (canonical(word.text).match(/[a-z]+/g) ?? []).some((t) => ANCHORS.has(t));
+
 const toAgatston = (raw: string) =>
   Number(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(raw) ? raw.replace(/\./g, "").replace(",", ".") : raw.replace(",", "."));
 
@@ -63,6 +68,8 @@ function join(words: Word[]): { text: string; owner: number[] } {
   });
   return { text, owner };
 }
+
+const inside = (w: Word, box: Candidate["box"]) => w.y0 >= box.y0 && w.y1 <= box.y1 && w.x0 >= box.x0 && w.x1 <= box.x1;
 
 export function extractPhrases(page: PageText, segments: Segment[]): Candidate[] {
   const words = segments.flatMap((s) => s.words);
@@ -81,6 +88,8 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
       warnings: [],
     };
   };
+  const labelIn = (start: number, end: number, value: Candidate) =>
+    [...new Set(owner.slice(start, end))].map((i) => words[i]!).filter((w) => isAnchor(w) && !inside(w, value.box));
   const out: Candidate[] = [];
   const phaseSeen: Candidate[] = [];
   for (const { field, pattern, unit } of RULES) {
@@ -90,6 +99,7 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
       const value =
         unit === "AU" ? [toAgatston(match[1]!)] : unit === "%" ? [Number(match[1]!.replace(",", "."))] : match[1]!;
       const candidate = make(field, value, unit ?? "", start, end);
+      candidate.label = labelIn(match.index, match.index + match[0].length, candidate);
       if (field === "phase") phaseSeen.push(candidate);
       else out.push(candidate);
     }
@@ -110,6 +120,7 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
     const from = grade ? s : next!;
     const at = from.text.lastIndexOf(hit);
     const used = [...new Set(from.owner.slice(at, at + hit.length))].map((i) => from.words[i]!);
+    const named = s.words.filter((w) => canonical(w.text).includes("calcification"));
     out.push({
       field: `${s.concept.id}.${s.side}.calcification`,
       value: hit,
@@ -118,11 +129,12 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
       source: page.source,
       confidence: Math.min(...used.map((w) => w.confidence)),
       box: boxOf(used),
+      label: [...new Set([...s.conceptWords, ...s.sideWords, ...named])],
       warnings: [],
     });
   }
 
-  out.push(...extractAngles(text, make));
+  out.push(...extractAngles(text, make, (start, end) => [...new Set(owner.slice(start, end))].map((i) => words[i]!)));
   return out;
 }
 
@@ -137,18 +149,22 @@ export function angleText(lateral: string, first: string, tilt: string, second: 
 function extractAngles(
   text: string,
   make: (field: string, value: string, unit: Unit, start: number, end: number) => Candidate,
+  wordsIn: (start: number, end: number) => Word[],
 ): Candidate[] {
   return [...text.matchAll(ANGLE)].flatMap((match) => {
     const before = text.slice(Math.max(0, match.index - 70), match.index);
-    const label = [
+    const named = [
       ...before.matchAll(
         /\b(cit|classical|deployment|3-cusp|tres cuspides|coplanar|cop|overlap\w*|sobreposicao|aortography)\b/g,
       ),
-    ].pop()?.[1];
-    if (!label || label === "aortography") return [];
+    ].pop();
+    const label = named?.[1];
+    if (!named || !label || label === "aortography") return [];
     const field = /^(cop$|overlap|sobrep)/.test(label) ? "angle.overlap" : "angle.coplanar";
     const value = angleText(match[1]!, match[2]!, match[3]!, match[4]!);
     const candidate = make(field, value, "°", match.index, match.index + match[0].length);
+    const at = match.index - before.length + named.index;
+    candidate.label = wordsIn(at, at + label.length);
     candidate.warnings.push(...limitWarning(field, [Number(match[2]), Number(match[4])]));
     return [candidate];
   });

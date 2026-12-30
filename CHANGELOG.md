@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- The words that chose a field are compared with the picture of the page too, not only the value.
+- `Candidate` has a new optional `label` with those words.
+
 ## 0.2.0
 
 - Native values are compared with the picture of the page; a disagreement makes the field `ambiguous`.

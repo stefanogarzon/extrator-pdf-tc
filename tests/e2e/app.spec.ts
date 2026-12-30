@@ -267,3 +267,24 @@ test("without the OCR files a text report still comes out, with nothing certain"
   await expect(page.locator("tr[data-field='annulus.area']")).toHaveAttribute("data-value", "[488]");
   errors = []; // the missing file is reported in the console, as it should
 });
+
+test("a right number under a label that the page does not show is not certain", async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const sheet = doc.addPage([595, 842]);
+  const write = (text: string, x: number, y: number, visible = true) =>
+    sheet.drawText(text, { x, y, size: 11, font, color: visible ? rgb(0, 0, 0) : rgb(1, 1, 1) });
+  const after = (text: string) => 60 + font.widthOfTextAtSize(text, 11);
+  // The drawn side is the opposite of the one in the text layer; the number is the same.
+  const start = "Altura da coronaria ";
+  write(start, 60, 700);
+  write("direita", after(start), 700, false);
+  const png = await picture(page, [[[0, "esquerda"]]], { w: 48, h: 70, step: 10, size: 11 });
+  sheet.drawImage(await doc.embedPng(png), { x: after(start), y: 690, width: 48, height: 70 });
+  write(": 15,5 mm", after(start + "esquerda") + 2, 700);
+  // The same words, shown as they are.
+  write("Altura do seio de Valsalva: 18,5 mm", 60, 600);
+  const rows = await open(page, Buffer.from(await doc.save()));
+  expect(rows.find((r) => r.field === "rcaHeight")).toMatchObject({ status: "ambiguous", value: [15.5] });
+  expect(rows.find((r) => r.field === "sinusHeight")).toMatchObject({ status: "found", value: [18.5] });
+});

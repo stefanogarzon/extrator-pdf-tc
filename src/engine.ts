@@ -2,11 +2,12 @@ import * as pdfjs from "pdfjs-dist";
 import { asset } from "./assets";
 import { ANGLE_LABEL, figureAngle, figureRegions, type AngleReading, type FigureRegion } from "./core/figures";
 import { extractCandidates } from "./core/extract";
+import { showsWord, unseenWords } from "./core/labels";
 import { Budget, LIMITS, ReportTooLargeError } from "./core/limits";
 import { sameDigits, sameNumbers, sameText } from "./core/reread";
 import { resolve } from "./core/resolve";
 import { fold } from "./core/text";
-import type { Box, Candidate, FieldResult, PageText } from "./core/types";
+import type { Box, Candidate, FieldResult, PageText, Word } from "./core/types";
 import { crop, CROP_MARGIN, OCR_SCALE, readIsolated, recognise, rereadDigits } from "./ocr";
 import { inspectPage, needsOcr } from "./pdf/inspect";
 import { readTextLayer } from "./pdf/native";
@@ -86,20 +87,103 @@ const MAX_FIGURES = 12;
 /** The place of a word inside its line is an estimate; its picture may be this far to either side. */
 const DRIFT = 14;
 
-/** Reads what the page shows at the place of a value. Numbers further away belong to other values. */
-async function readPlace({ canvas, scale }: Picture, box: Box, side: number, zoom: number): Promise<string> {
-  const area = { ...box, x0: Math.max(0, box.x0 - side), x1: box.x1 + side };
+/** Words that the page shows in an area. */
+async function readArea({ canvas, scale }: Picture, area: Box, zoom: number): Promise<Word[]> {
   const margin = CROP_MARGIN / (scale * zoom);
-  const text = await recognise(crop(canvas, scale, area, zoom, 2), box.page, {
+  const text = await recognise(crop(canvas, scale, area, zoom, 2), area.page, {
     scale: scale * zoom,
     offsetX: Math.max(0, area.x0 - 2) - margin,
     offsetY: Math.max(0, area.y0 - 2) - margin,
     block: true,
   });
-  return text.words
+  return text.words;
+}
+
+const textNear = (words: Word[], box: { x0: number; x1: number }) =>
+  words
     .filter((w) => w.x1 > box.x0 - DRIFT && w.x0 < box.x1 + DRIFT)
     .map((w) => w.text)
     .join(" ");
+
+const widen = (box: Box, side: number): Box => ({ ...box, x0: Math.max(0, box.x0 - side), x1: box.x1 + side });
+
+/** Reads what the page shows at the place of a value. Numbers further away belong to other values. */
+const readPlace = async (picture: Picture, box: Box, side: number, zoom: number) =>
+  textNear(await readArea(picture, widen(box, side), zoom), box);
+
+const NOT_COMPARED = "Não comparado com a imagem da página";
+
+/**
+ * Compares the words that chose each field with the picture, a row at a time. A right number under a
+ * label that the page does not show is a wrong value.
+ */
+async function checkLabels(
+  doc: pdfjs.PDFDocumentProxy,
+  pages: PageText[],
+  candidates: Candidate[],
+  cancelled: () => boolean,
+): Promise<void> {
+  let looks = 0;
+  for (const page of pages) {
+    const mine = candidates.filter((c) => c.box.page === page.page && c.label?.length);
+    if (!mine.length) continue;
+    const picture = await renderForOcr(doc, page.page);
+    const rows = new Map<string, Word[]>();
+    const verdicts = new Map<Word, string | null>();
+
+    const readRow = async (word: Word): Promise<Word[]> => {
+      const id = `${Math.round(word.y0)} ${Math.round(word.y1)}`;
+      let row = rows.get(id);
+      if (!row) {
+        looks++;
+        row = await readArea(picture, { page: page.page, x0: 0, x1: page.width, y0: word.y0, y1: word.y1 }, 1);
+        rows.set(id, row);
+      }
+      return row;
+    };
+    /** What the page shows in place of a label word, or null when it shows the word. */
+    const compare = async (word: Word): Promise<string | null> => {
+      const first = textNear(await readRow(word), word);
+      if (showsWord(word.text, first)) return null;
+      for (const [side, zoom] of [
+        [DRIFT, 2],
+        [60, 1],
+        [60, 1.5],
+        [4, 1.5],
+        [4, 0.7],
+      ] as const) {
+        looks++;
+        if (showsWord(word.text, await readPlace(picture, word, side, zoom))) return null;
+      }
+      return first.slice(0, 60) || "nada legível";
+    };
+
+    for (const c of mine) {
+      if (cancelled()) return;
+      const label = c.label!;
+      if (looks >= MAX_CHECKS) {
+        c.warnings.push(NOT_COMPARED);
+        continue;
+      }
+      for (const word of label) {
+        if (!verdicts.has(word)) verdicts.set(word, await compare(word));
+        const shown = verdicts.get(word);
+        if (shown) {
+          c.warnings.push(`No lugar de "${word.text.slice(0, 30)}" a imagem da página mostra: ${shown}`);
+          break;
+        }
+      }
+      for (const word of label) {
+        const sameRow = page.words.filter((w) => w.y0 < word.y1 && w.y1 > word.y0);
+        const beside = c.box.y0 < word.y1 && c.box.y1 > word.y0 && c.box.x0 > word.x0;
+        const extra = unseenWords(await readRow(word), sameRow, word.x0 - 60, beside ? c.box.x0 : word.x1, DRIFT);
+        if (extra.length) {
+          c.warnings.push(`Só a imagem da página mostra: ${extra.join(" ").slice(0, 60)}`);
+          break;
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -128,7 +212,7 @@ async function checkNative(
     if (cancelled()) return true;
     const { box, raw, value } = group[0]!;
     if (index >= MAX_CHECKS) {
-      doubt(group, "Não comparado com a imagem da página");
+      doubt(group, NOT_COMPARED);
       continue;
     }
     try {
@@ -153,7 +237,7 @@ async function checkNative(
       if (!agrees) doubt(group, `A imagem da página mostra: ${second.slice(0, 60) || "nada legível"}`);
     } catch {
       // Without OCR the text values are still useful, but none of them is certain.
-      for (const rest of groups.slice(index)) doubt(rest, "Não comparado com a imagem da página");
+      for (const rest of groups.slice(index)) doubt(rest, NOT_COMPARED);
       return false;
     }
   }
@@ -214,6 +298,10 @@ export async function readReport(
   const tell = (message: string, done = false) => report({ fields: resolve(candidates), message, done });
   tell("Texto lido. Comparando com a imagem…");
   const ocrWorks = await checkNative(doc, candidates, cancelled);
+  if (ocrWorks)
+    await checkLabels(doc, native, candidates, cancelled).catch(() => {
+      for (const c of candidates) c.warnings.push(NOT_COMPARED);
+    });
   if (cancelled()) return [];
 
   const rereads = { left: MAX_CHECKS };

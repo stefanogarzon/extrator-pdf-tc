@@ -121,13 +121,13 @@ The library sets the global `workerSrc` of pdf.js, which matters if the host alr
   the PDF before trusting them.
 - Inside 3mensio figures only the two implant angles are read. Calcium volume is not.
 - In the browser, each native value is compared with the picture of the page before `done`. Text that is hidden, covered
-  or mapped to other characters makes the field `ambiguous`. Only the value is compared, not its label: a file whose label
-  text differs from the drawn label can still give a right number in the wrong field. `core` in Node has no picture: there `found` means only
+  or mapped to other characters makes the field `ambiguous`. The words that chose the field
+  (structure, side, minimum or maximum, column header) are compared too, with the reason in `warnings`. `core` in Node has no picture: there `found` means only
   that the text layer holds the value, although `needsOcr` rejects scans and pages with invisible text.
 - A PDF far larger than a report (300 pages, 5,000 words on a page) is refused with `ReportTooLargeError`. These limits
   cover the rules of this library, not pdf.js itself: in a shared server, still set a time and memory limit.
 - OCR takes a few seconds per scan. A text report shows its values in a fraction of a second
-  and takes about a second more to compare them with the page.
+  and takes 2 to 6 seconds more to compare values and labels with the page.
 
 ## 7. Change the rules
 

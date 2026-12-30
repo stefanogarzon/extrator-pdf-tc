@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import { toCsv, type Reviewed } from "../../src/core/export";
 import { extractCandidates } from "../../src/core/extract";
 import { Budget, LIMITS, ReportTooLargeError } from "../../src/core/limits";
+import { showsWord, unseenWords } from "../../src/core/labels";
 import { findMeasures } from "../../src/core/measures";
 import { sameNumbers, sameText } from "../../src/core/reread";
 import { extractReport, resolve } from "../../src/core/resolve";
 import { canonical, canonicalWord, trimEnd } from "../../src/core/text";
 import type { Candidate, PageText } from "../../src/core/types";
 import { inspectPage, needsOcr } from "../../src/pdf/inspect";
+import { access, cmList, protocol, software } from "../fixtures/reports";
 import { toPage } from "./helpers";
 
 /** Each of these took minutes, or all the memory, before the fix. The bound is loose on purpose. */
@@ -235,4 +237,41 @@ it("CSV leaves no formula after any separator", () => {
   };
   const cell = toCsv([row]).split("\r\n")[1]!.split('";"')[2]!;
   expect(cell).toBe(`21,'=1+1;'+2\t'@x""'-3\n'＝4`);
+});
+
+describe("label words", () => {
+  it("every native value knows the words that chose its field", () => {
+    for (const lines of [protocol, cmList, software, access])
+      for (const c of extractCandidates([toPage(lines)])) expect(c.label?.length, c.field).toBeGreaterThan(0);
+  });
+  it.each([
+    [protocol, "rcaHeight", /direita/],
+    [protocol, "annulus.areaDerived", /derivado/],
+    [software, "sinus.left", /Left.*|Sinus/],
+    [software, "stj.max", /Max/],
+    [access, "cia.right.min", /Right/],
+    [access, "cia.left.calcification", /Left/],
+  ])("keeps the side, the heading and the kind (%#)", (lines, field, word) => {
+    const found = extractCandidates([toPage(lines)]).filter((c) => c.field === field);
+    expect(found.length).toBeGreaterThan(0);
+    for (const c of found) expect(c.label!.map((w) => w.text).join(" ")).toMatch(word);
+  });
+  it("forgives a letter, not another word", () => {
+    expect(showsWord("aórtico", "valvar aortlco (medidas")).toBe(true);
+    expect(showsWord("direita", "coronária esquerda e")).toBe(false);
+    expect(showsWord("ascendente", "aorta descendente")).toBe(false);
+    expect(showsWord("LCA", "RCA Height")).toBe(false);
+    expect(showsWord("Min:", "Max:")).toBe(false);
+  });
+  it("sees a deciding word that only the picture has", () => {
+    const row = toPage([
+      [
+        [10, "Altura do seio"],
+        [300, "Max"],
+      ],
+    ]).words;
+    const native = row.filter((w) => w.text !== "Altura");
+    expect(unseenWords(row, native, 0, 200, 14)).toEqual(["Altura"]);
+    expect(unseenWords(row, row, 0, 200, 14)).toEqual([]);
+  });
 });

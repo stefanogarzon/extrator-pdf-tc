@@ -43,6 +43,8 @@ export interface Candidate {
   source: Source;
   confidence: number;
   box: Box;
+  /** The words that chose the field: structure, side, minimum or maximum. */
+  label?: Word[];
   /** Reasons to distrust the reading. Any entry makes the field ambiguous. */
   warnings: string[];
 }
