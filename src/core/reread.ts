@@ -21,14 +21,23 @@ const numbersOf = (text: string) =>
       .match(/\d+(?:[.,]\d+)?/g) ?? []
   ).map((n) => n.replace(",", "."));
 
+/** True when `seen` holds every wanted number in the same order. Each number seen counts once. */
+const inOrder = (wanted: string[], seen: string[]): boolean => {
+  let at = 0;
+  for (const number of wanted) {
+    while (at < seen.length && seen[at] !== number) at++;
+    if (at++ >= seen.length) return false;
+  }
+  return true;
+};
+
 const unitsOf = (text: string) => new Set(text.toLowerCase().match(/[cm]m/g));
 
 /** True when a second reading holds every number of the first, whole, and in the same unit. */
 export const sameNumbers = (first: string, second: string): boolean => {
   const wanted = numbersOf(first);
-  const seen = new Set(numbersOf(second));
   const units = unitsOf(second);
-  return wanted.length > 0 && wanted.every((n) => seen.has(n)) && [...unitsOf(first)].every((u) => units.has(u));
+  return wanted.length > 0 && inOrder(wanted, numbersOf(second)) && [...unitsOf(first)].every((u) => units.has(u));
 };
 
 /** Words one letter away from their opposite, or that carry the whole value. They must be read exactly. */
@@ -41,12 +50,7 @@ const DECISIVE =
 export function sameText(first: string, second: string): boolean {
   const [a, b] = [fold(first), fold(second)];
   // Whole numbers in the same order: "LAO 3 CRAN 7" is not "LAO 7 CRAN 3".
-  const seen = b.match(/\d+/g) ?? [];
-  let at = 0;
-  for (const number of a.match(/\d+/g) ?? []) {
-    while (at < seen.length && seen[at] !== number) at++;
-    if (at++ >= seen.length) return false;
-  }
+  if (!inOrder(a.match(/\d+/g) ?? [], b.match(/\d+/g) ?? [])) return false;
   const words = new Set(b.match(/[a-z]+/g));
   if (!(a.match(/[a-z]+/g) ?? []).every((word) => !DECISIVE.test(word) || words.has(word))) return false;
   const letters = (text: string) => text.replace(/[^a-z]/g, "").slice(0, 200);

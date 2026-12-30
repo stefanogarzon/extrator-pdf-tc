@@ -201,6 +201,11 @@ describe("second reading of native values", () => {
     ["sístole", "diástole"],
     ["Tricuspid", "Bicuspid"],
   ])("does not take %s for %s", (first, second) => expect(sameText(first, second)).toBe(false));
+  it("counts each number seen once, in order", () => {
+    expect(sameNumbers("23 x 23 mm", "23 x 29 mm")).toBe(false);
+    expect(sameNumbers("23 x 29 mm", "29 x 23 mm")).toBe(false);
+    expect(sameNumbers("23 x 23 mm", "Anel: 23 x 23 mm")).toBe(true);
+  });
   it("compares the unit", () => {
     expect(sameNumbers("4,6 cm", "4,6 mm")).toBe(false);
     expect(sameNumbers("4,6 cm", "4,6")).toBe(false);
