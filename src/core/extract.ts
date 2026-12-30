@@ -23,6 +23,9 @@ export interface Segment {
   ocr: boolean;
 }
 
+/** No label has more; "derived" repeated a thousand times would otherwise pile up. */
+const MAX_QUALIFIERS = 8;
+
 type Span = [start: number, end: number];
 
 const wordsAt = (segment: Pick<Segment, "words" | "owner">, spans: Span[], shift = 0): Word[] =>
@@ -280,8 +283,10 @@ function readSegment(
     }
     if (found.length) {
       const own = wordsAt(segment, qualifierSpans(fresh), m.start - fresh.length);
-      qualWords = found.includes("derived") ? [...qualWords, ...own] : own;
-      quals = found.includes("derived") ? [...quals, ...found] : found;
+      qualWords = found.includes("derived")
+        ? [...qualWords, ...own].slice(-MAX_QUALIFIERS)
+        : own.slice(-MAX_QUALIFIERS);
+      quals = found.includes("derived") ? [...quals, ...found].slice(-MAX_QUALIFIERS) : found;
       pending = true;
     }
     if (!concept || !pending) continue;

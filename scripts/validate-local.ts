@@ -22,6 +22,18 @@ const browser = await chromium.launch();
 let silent = 0;
 const queue = [...cases];
 const reports = new Map<string, string>();
+/** Kinds of warning only. Their full text quotes the report, which must not be printed. */
+const reasons = (warnings = ""): string => {
+  const kinds = [
+    ["value differs from the picture", /(^|\W)A imagem da página mostra/],
+    ["label differs from the picture", /No lugar de/],
+    ["the picture has another word", /Só a imagem da página mostra/],
+    ["not compared", /Não comparado/],
+  ] as const;
+  const hits = kinds.filter(([, pattern]) => pattern.test(warnings)).map(([kind]) => kind);
+  return warnings ? ` ! ${hits.join(", ") || "other warning"}` : "";
+};
+
 async function check({ id, file, expected }: Case): Promise<void> {
   const lines: string[] = [];
   const print = (line: string) => lines.push(line);
@@ -78,7 +90,7 @@ async function check({ id, file, expected }: Case): Promise<void> {
     }
     if (process.argv.includes("--all") || !expected || verdict !== "ok")
       print(
-        `${verdict.padEnd(8)}${r.status!.padEnd(10)}${r.field!.padEnd(26)}${got ?? ""}${verdict && verdict !== "ok" ? ` expected ${want}` : ""}${r.others !== "[]" ? ` others ${r.others}` : ""}${r.warnings ? ` ! ${r.warnings}` : ""}`,
+        `${verdict.padEnd(8)}${r.status!.padEnd(10)}${r.field!.padEnd(26)}${got ?? ""}${verdict && verdict !== "ok" ? ` expected ${want}` : ""}${r.others !== "[]" ? ` others ${r.others}` : ""}${reasons(r.warnings)}`,
       );
   }
   for (const field of Object.keys(expected ?? {}))

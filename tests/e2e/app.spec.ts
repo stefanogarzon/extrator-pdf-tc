@@ -288,3 +288,23 @@ test("a right number under a label that the page does not show is not certain", 
   expect(rows.find((r) => r.field === "rcaHeight")).toMatchObject({ status: "ambiguous", value: [15.5] });
   expect(rows.find((r) => r.field === "sinusHeight")).toMatchObject({ status: "found", value: [18.5] });
 });
+
+test("a word that only the page has makes the field doubtful", async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const sheet = doc.addPage([595, 842]);
+  const write = (text: string, x: number, y: number, visible = true) =>
+    sheet.drawText(text, { x, y, size: 11, font, color: visible ? rgb(0, 0, 0) : rgb(1, 1, 1) });
+  const patch = async (text: string, x: number, y: number, w: number) => {
+    const png = await picture(page, [[[0, text]]], { w, h: 70, step: 10, size: 11 });
+    sheet.drawImage(await doc.embedPng(png), { x, y: y - 10, width: w, height: 70 });
+  };
+  // The page says "Femoral superficial", which is another vessel; the text layer leaves the word out.
+  write("Femoral direita", 60, 700);
+  await patch("superficial", 141, 700, 56);
+  write(": 6,5 mm", 198, 700);
+  write("Altura do seio de Valsalva: 18,5 mm", 60, 500);
+  const rows = await open(page, Buffer.from(await doc.save()));
+  expect(rows.find((r) => r.field === "cfa.right.diameter")).toMatchObject({ status: "ambiguous" });
+  expect(rows.find((r) => r.field === "sinusHeight")).toMatchObject({ status: "found" });
+});

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { toCsv, type Reviewed } from "../../src/core/export";
 import { extractCandidates } from "../../src/core/extract";
 import { Budget, LIMITS, ReportTooLargeError } from "../../src/core/limits";
-import { showsWord, unseenWords } from "../../src/core/labels";
+import { unseenWords, wordInstead } from "../../src/core/labels";
 import { findMeasures } from "../../src/core/measures";
 import { sameNumbers, sameText } from "../../src/core/reread";
 import { extractReport, resolve } from "../../src/core/resolve";
@@ -256,22 +256,42 @@ describe("label words", () => {
     expect(found.length).toBeGreaterThan(0);
     for (const c of found) expect(c.label!.map((w) => w.text).join(" ")).toMatch(word);
   });
+  const line = (...cells: [number, string][]) => toPage([cells]).words;
+  const instead = (native: string, shown: string) => wordInstead(line([10, native])[0]!, line([10, shown]), 14);
   it("forgives a letter, not another word", () => {
-    expect(showsWord("aórtico", "valvar aortlco (medidas")).toBe(true);
-    expect(showsWord("direita", "coronária esquerda e")).toBe(false);
-    expect(showsWord("ascendente", "aorta descendente")).toBe(false);
-    expect(showsWord("LCA", "RCA Height")).toBe(false);
-    expect(showsWord("Min:", "Max:")).toBe(false);
+    expect(instead("aórtico", "aortlco")).toBeNull();
+    expect(instead("direita", "esquerda")).toBe("esquerda");
+    expect(instead("ascendente", "descendente")).not.toBeNull();
+    expect(instead("LCA", "RCA")).not.toBeNull();
+    expect(instead("Min:", "Max:")).not.toBeNull();
   });
-  it("sees a deciding word that only the picture has", () => {
-    const row = toPage([
-      [
-        [10, "Altura do seio"],
-        [300, "Max"],
-      ],
-    ]).words;
-    const native = row.filter((w) => w.text !== "Altura");
-    expect(unseenWords(row, native, 0, 200, 14)).toEqual(["Altura"]);
-    expect(unseenWords(row, row, 0, 200, 14)).toEqual([]);
+  it("of two opposites close together, the nearest counts", () => {
+    const [max] = line([10, "Max"], [30, "Min"]);
+    expect(wordInstead(max!, line([10, "Min"], [30, "Max"]), 14)).not.toBeNull();
+    expect(wordInstead(max!, line([12, "Max"], [32, "Min"]), 14)).toBeNull();
+  });
+  it.each(["Altura", "superficial", "descendente", "perímetro", "avg", "non", "Left", "arco", "stent"])(
+    "sees that only the picture has %s",
+    (word) => {
+      const shown = line([10, word], [120, "seio"]);
+      expect(unseenWords(shown, line([120, "seio"]), 0, 300, 14)).toEqual([word]);
+      expect(unseenWords(shown, shown, 0, 300, 14)).toEqual([]);
+    },
+  );
+  it("a label glued to its value is still a label", () => {
+    const [phase] = extractCandidates([toPage([[[10, "Fase:75%"]]])]);
+    expect(phase).toMatchObject({ field: "phase", value: [75] });
+    expect(phase!.label).toHaveLength(1);
+  });
+  it("the noun of a calcification grade is part of the label", () => {
+    const found = extractCandidates([toPage([[[10, "Valva aórtica com calcificações importantes."]]])]);
+    const label = found.find((c) => c.field === "valveCalcification")!.label!.map((w) => w.text);
+    expect(label).toContain("calcificações");
+  });
+  it("a repeated word does not pile up", () => {
+    const page = toPage([[[10, "Anel area " + "derived 10mm ".repeat(2_000)]]]);
+    quick(() => {
+      for (const c of extractCandidates([page])) expect(c.label!.length).toBeLessThan(20);
+    });
   });
 });

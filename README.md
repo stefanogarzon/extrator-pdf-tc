@@ -127,7 +127,7 @@ The library sets the global `workerSrc` of pdf.js, which matters if the host alr
 - A PDF far larger than a report (300 pages, 5,000 words on a page) is refused with `ReportTooLargeError`. These limits
   cover the rules of this library, not pdf.js itself: in a shared server, still set a time and memory limit.
 - OCR takes a few seconds per scan. A text report shows its values in a fraction of a second
-  and takes 2 to 6 seconds more to compare values and labels with the page.
+  and takes 2 to 7 seconds more to compare values and labels with the page.
 
 ## 7. Change the rules
 

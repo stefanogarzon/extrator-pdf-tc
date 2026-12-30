@@ -52,7 +52,19 @@ const RULES: Rule[] = [
 ];
 
 /** Words of a phrase that choose the field; the rest is filling. */
-const ANCHORS = new Set([...FUZZY_WORDS, ...EXACT_WORDS, "fase", "phase", "calcium", "score", "ciclo", "intervalo"]);
+const ANCHORS = new Set([
+  ...FUZZY_WORDS,
+  ...EXACT_WORDS,
+  "fase",
+  "phase",
+  "calcium",
+  "score",
+  "ciclo",
+  "intervalo",
+  "calcificacoes",
+  "folhetos",
+  "cuspides",
+]);
 const isAnchor = (word: Word) => (canonical(word.text).match(/[a-z]+/g) ?? []).some((t) => ANCHORS.has(t));
 
 const toAgatston = (raw: string) =>
@@ -68,8 +80,6 @@ function join(words: Word[]): { text: string; owner: number[] } {
   });
   return { text, owner };
 }
-
-const inside = (w: Word, box: Candidate["box"]) => w.y0 >= box.y0 && w.y1 <= box.y1 && w.x0 >= box.x0 && w.x1 <= box.x1;
 
 export function extractPhrases(page: PageText, segments: Segment[]): Candidate[] {
   const words = segments.flatMap((s) => s.words);
@@ -88,8 +98,7 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
       warnings: [],
     };
   };
-  const labelIn = (start: number, end: number, value: Candidate) =>
-    [...new Set(owner.slice(start, end))].map((i) => words[i]!).filter((w) => isAnchor(w) && !inside(w, value.box));
+  const wordsIn = (start: number, end: number) => [...new Set(owner.slice(start, end))].map((i) => words[i]!);
   const out: Candidate[] = [];
   const phaseSeen: Candidate[] = [];
   for (const { field, pattern, unit } of RULES) {
@@ -99,7 +108,7 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
       const value =
         unit === "AU" ? [toAgatston(match[1]!)] : unit === "%" ? [Number(match[1]!.replace(",", "."))] : match[1]!;
       const candidate = make(field, value, unit ?? "", start, end);
-      candidate.label = labelIn(match.index, match.index + match[0].length, candidate);
+      candidate.label = wordsIn(match.index, match.index + match[0].length).filter(isAnchor);
       if (field === "phase") phaseSeen.push(candidate);
       else out.push(candidate);
     }
@@ -134,7 +143,7 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
     });
   }
 
-  out.push(...extractAngles(text, make, (start, end) => [...new Set(owner.slice(start, end))].map((i) => words[i]!)));
+  out.push(...extractAngles(text, make, wordsIn));
   return out;
 }
 

@@ -2,7 +2,8 @@ import * as pdfjs from "pdfjs-dist";
 import { asset } from "./assets";
 import { ANGLE_LABEL, figureAngle, figureRegions, type AngleReading, type FigureRegion } from "./core/figures";
 import { extractCandidates } from "./core/extract";
-import { showsWord, unseenWords } from "./core/labels";
+import { unseenWords, wordInstead } from "./core/labels";
+import { boxOf } from "./core/layout";
 import { Budget, LIMITS, ReportTooLargeError } from "./core/limits";
 import { sameDigits, sameNumbers, sameText } from "./core/reread";
 import { resolve } from "./core/resolve";
@@ -115,7 +116,8 @@ const NOT_COMPARED = "Não comparado com a imagem da página";
 
 /**
  * Compares the words that chose each field with the picture, a row at a time. A right number under a
- * label that the page does not show is a wrong value.
+ * label that the page does not show is a wrong value. The picture must show every word of the label,
+ * the nearest of two opposites must be the same, and no other deciding word may stand among them.
  */
 async function checkLabels(
   doc: pdfjs.PDFDocumentProxy,
@@ -123,64 +125,77 @@ async function checkLabels(
   candidates: Candidate[],
   cancelled: () => boolean,
 ): Promise<void> {
-  let looks = 0;
+  let left = MAX_CHECKS;
   for (const page of pages) {
-    const mine = candidates.filter((c) => c.box.page === page.page && c.label?.length);
+    const mine = candidates.filter((c) => c.box.page === page.page);
     if (!mine.length) continue;
     const picture = await renderForOcr(doc, page.page);
-    const rows = new Map<string, Word[]>();
-    const verdicts = new Map<Word, string | null>();
+    const rows = new Map<string, { native: Word[]; shown: Word[] }>();
+    const verdicts = new Map<string, string | null>();
 
-    const readRow = async (word: Word): Promise<Word[]> => {
-      const id = `${Math.round(word.y0)} ${Math.round(word.y1)}`;
+    const compareRow = async (label: Word[], value: Box): Promise<string | null> => {
+      const box = boxOf(label);
+      const id = `${Math.round(box.y0)} ${Math.round(box.y1)}`;
       let row = rows.get(id);
       if (!row) {
-        looks++;
-        row = await readArea(picture, { page: page.page, x0: 0, x1: page.width, y0: word.y0, y1: word.y1 }, 1);
+        row = {
+          native: page.words.filter((w) => w.y0 < box.y1 && w.y1 > box.y0),
+          shown: await readArea(picture, { ...box, x0: 0, x1: page.width }, 1),
+        };
         rows.set(id, row);
       }
-      return row;
-    };
-    /** What the page shows in place of a label word, or null when it shows the word. */
-    const compare = async (word: Word): Promise<string | null> => {
-      const first = textNear(await readRow(word), word);
-      if (showsWord(word.text, first)) return null;
-      for (const [side, zoom] of [
-        [DRIFT, 2],
-        [60, 1],
-        [60, 1.5],
-        [4, 1.5],
-        [4, 0.7],
-      ] as const) {
-        looks++;
-        if (showsWord(word.text, await readPlace(picture, word, side, zoom))) return null;
+      const { native, shown } = row;
+      const beside = value.y0 < box.y1 && value.y1 > box.y0 && value.x1 > box.x1;
+      const next = Math.min(page.width, ...native.filter((w) => w.x0 >= box.x1).map((w) => w.x0));
+      const from = box.x0 - 60;
+      const to = beside ? Math.max(box.x1, value.x0) : next;
+      const key = `${id} ${from} ${to} ${label.map((w) => w.x0).join(" ")}`;
+      const before = verdicts.get(key);
+      if (before !== undefined) return before;
+      left--;
+      let verdict: string | null = null;
+      for (const look of [
+        () => shown,
+        () => readArea(picture, widen(box, 60), 1),
+        () => readArea(picture, widen(box, DRIFT), 2),
+        () => readArea(picture, widen(box, 60), 1.5),
+        () => readArea(picture, widen(box, 4), 1.5),
+        () => readArea(picture, widen(box, 4), 0.7),
+      ]) {
+        const words = await look();
+        const problem = label
+          .map((w) => ({ w, instead: wordInstead(w, words, DRIFT) }))
+          .find(({ instead }) => instead !== null);
+        if (problem) {
+          verdict ??= `No lugar de "${problem.w.text.slice(0, 30)}" a imagem da página mostra: ${problem.instead!.slice(0, 60)}`;
+          continue;
+        }
+        const extra = unseenWords(words, native, from, to, DRIFT);
+        verdict = extra.length ? `Só a imagem da página mostra: ${extra.join(" ").slice(0, 60)}` : null;
+        break;
       }
-      return first.slice(0, 60) || "nada legível";
+      verdicts.set(key, verdict);
+      return verdict;
     };
 
     for (const c of mine) {
       if (cancelled()) return;
-      const label = c.label!;
-      if (looks >= MAX_CHECKS) {
+      const label = c.label ?? [];
+      // A text value such as "non-ECG" is its own label, and its letters were already compared.
+      if (left <= 0 || (!label.length && typeof c.value !== "string")) {
         c.warnings.push(NOT_COMPARED);
         continue;
       }
+      const lines = new Map<number, Word[]>();
       for (const word of label) {
-        if (!verdicts.has(word)) verdicts.set(word, await compare(word));
-        const shown = verdicts.get(word);
-        if (shown) {
-          c.warnings.push(`No lugar de "${word.text.slice(0, 30)}" a imagem da página mostra: ${shown}`);
-          break;
-        }
+        const y = Math.round(word.y1);
+        lines.set(y, [...(lines.get(y) ?? []), word]);
       }
-      for (const word of label) {
-        const sameRow = page.words.filter((w) => w.y0 < word.y1 && w.y1 > word.y0);
-        const beside = c.box.y0 < word.y1 && c.box.y1 > word.y0 && c.box.x0 > word.x0;
-        const extra = unseenWords(await readRow(word), sameRow, word.x0 - 60, beside ? c.box.x0 : word.x1, DRIFT);
-        if (extra.length) {
-          c.warnings.push(`Só a imagem da página mostra: ${extra.join(" ").slice(0, 60)}`);
-          break;
-        }
+      for (const line of lines.values()) {
+        const verdict = await compareRow(line, c.box);
+        if (!verdict) continue;
+        c.warnings.push(verdict);
+        break;
       }
     }
   }
@@ -236,8 +251,6 @@ async function checkNative(
       }
       if (!agrees) doubt(group, `A imagem da página mostra: ${second.slice(0, 60) || "nada legível"}`);
     } catch {
-      // Without OCR the text values are still useful, but none of them is certain.
-      for (const rest of groups.slice(index)) doubt(rest, NOT_COMPARED);
       return false;
     }
   }
@@ -297,11 +310,14 @@ export async function readReport(
   let step = 0;
   const tell = (message: string, done = false) => report({ fields: resolve(candidates), message, done });
   tell("Texto lido. Comparando com a imagem…");
-  const ocrWorks = await checkNative(doc, candidates, cancelled);
-  if (ocrWorks)
-    await checkLabels(doc, native, candidates, cancelled).catch(() => {
-      for (const c of candidates) c.warnings.push(NOT_COMPARED);
-    });
+  let ocrWorks = await checkNative(doc, candidates, cancelled);
+  try {
+    if (ocrWorks) await checkLabels(doc, native, candidates, cancelled);
+  } catch {
+    ocrWorks = false;
+  }
+  // Without OCR the text values are still useful, but none of them is certain.
+  if (!ocrWorks) for (const c of candidates) if (!c.warnings.includes(NOT_COMPARED)) c.warnings.push(NOT_COMPARED);
   if (cancelled()) return [];
 
   const rereads = { left: MAX_CHECKS };
