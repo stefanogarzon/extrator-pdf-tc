@@ -61,7 +61,7 @@ One `FieldResult` per field (types in `lib/core/types.d.ts`):
 
 | `status` | Meaning | What the host must do |
 |---|---|---|
-| `found` | Read from the text of the PDF | May fill the form |
+| `found` | Read from the text of the PDF and equal to what the page shows | May fill the form |
 | `confirm` | Read by OCR | Show it beside the PDF and ask a person to confirm |
 | `ambiguous` | Doubtful, or the report has two different values (`others`) | Do not fill in silently; show `best.warnings` and `others` |
 | `missing` | Not in the report, or not recognised. No `best` | Leave empty. Never write 0 |
@@ -95,7 +95,7 @@ The network tab must show no request outside the host's own address.
 | Symptom | Cause |
 |---|---|
 | 404 or "Setting up fake worker failed" | `vendor/` is not served at `assetsUrl` |
-| Text reports work, scans hang or fail | `vendor/tesseract/` missing, or CSP blocks it |
+| Every value of a text report is `ambiguous` ("Não comparado com a imagem"), scans fail | `vendor/tesseract/` missing, or CSP blocks it |
 | "API version does not match the Worker version" | The host has another `pdfjs-dist`; keep 6.5.438 for this package |
 | `document is not defined` | It is running on the server; see the note on Next.js |
 | `ArrayBuffer` is detached | pdf.js takes over the buffer; pass `buffer.slice(0)` to keep yours |
@@ -107,11 +107,12 @@ The library sets the global `workerSrc` of pdf.js, which matters if the host alr
 ## 5. Other functions
 
 - `openPdf(data)` and `readReport(doc, onProgress, isCancelled)`: the two halves of `extractFromPdf`, to keep the
-  document open for display. `onProgress` gives the native text first and the OCR as it finishes.
+  document open for display. `onProgress` gives the native text first and the OCR as it finishes. Use the values
+  only when `done` is true: until then a status can still change.
 - `closeOcr()`: frees the OCR engine.
 - `FIELDS`: every field with its label and group in Portuguese. `toCsv`, `toJson`, `toText`: exports.
 - `extrator-pdf-tc/core`: the same rules without the DOM, for Node. It reads only PDFs with a text layer: build each
-  page with `readTextLayer(page)`, skip scans with `needsOcr(text, await largestImageShare(page, OPS))`, and pass the
+  page with `readTextLayer(page)`, skip scans with `needsOcr(text, await inspectPage(page, OPS))`, and pass the
   pages to `extractReport(pages)`.
 
 ## 6. Limits
@@ -119,12 +120,14 @@ The library sets the global `workerSrc` of pdf.js, which matters if the host alr
 - The rules were written from seven reports in four layouts, and checked only against those. Check new layouts against
   the PDF before trusting them.
 - Inside 3mensio figures only the two implant angles are read. Calcium volume is not.
-- `found` means that the text layer of the PDF holds the value, not that the page shows it. A scan stored as a 1-bit
-  mask or in several strips, with a text layer made by another OCR, is not recognised as a scan yet and can come as
-  `found`. Keep the PDF beside the values when a person reviews them.
-- There is no limit on the size of a PDF. A crafted file can freeze the tab, or the process in Node: do not run
-  `core` on files from untrusted senders in a shared server without a time and memory limit.
-- OCR takes a few seconds per scan. Text reports take a fraction of a second.
+- In the browser, each native value is compared with the picture of the page before `done`. Text that is hidden, covered
+  or mapped to other characters makes the field `ambiguous`. Only the value is compared, not its label: a file whose label
+  text differs from the drawn label can still give a right number in the wrong field. `core` in Node has no picture: there `found` means only
+  that the text layer holds the value, although `needsOcr` rejects scans and pages with invisible text.
+- A PDF far larger than a report (300 pages, 5,000 words on a page) is refused with `ReportTooLargeError`. These limits
+  cover the rules of this library, not pdf.js itself: in a shared server, still set a time and memory limit.
+- OCR takes a few seconds per scan. A text report shows its values in a fraction of a second
+  and takes about a second more to compare them with the page.
 
 ## 7. Change the rules
 

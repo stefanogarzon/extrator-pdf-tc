@@ -29,14 +29,13 @@ function repairDigits(text: string): string {
 export function findMeasures(text: string, ocr: boolean): Measure[] {
   const fixed = ocr ? repairDigits(text) : text;
   const found: Measure[] = [];
-  const indexed: [number, number][] = [];
+  /** Stretches already used, in order. */
+  const taken: [number, number][] = [];
   for (const match of fixed.matchAll(LENGTH)) {
     const start = match.index;
     const end = start + match[0].length;
-    if (match[4]) {
-      indexed.push([start, end]); // divided by body surface: another quantity
-      continue;
-    }
+    taken.push([start, end]);
+    if (match[4]) continue; // divided by body surface: another quantity
     const square = Boolean(match[3]);
     const factor = match[2] === "cm" ? (square ? 100 : 10) : 1;
     const values = match[1]!
@@ -50,10 +49,11 @@ export function findMeasures(text: string, ocr: boolean): Measure[] {
       repaired: fixed.slice(start, end) !== text.slice(start, end),
     });
   }
+  let next = 0;
   for (const match of fixed.matchAll(BARE)) {
     const start = match.index;
-    if (found.some((m) => start >= m.start && start < m.end) || indexed.some(([a, b]) => start >= a && start < b))
-      continue;
+    while (next < taken.length && taken[next]![1] <= start) next++;
+    if (next < taken.length && start >= taken[next]![0]) continue;
     found.push({ start, end: start + match[0].length, values: [toNumber(match[0])], kind: "bare", repaired: false });
   }
   return found.sort((a, b) => a.start - b.start);

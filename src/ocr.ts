@@ -6,16 +6,30 @@ export const OCR_SCALE = 300 / 72;
 
 let worker: Promise<Worker> | undefined;
 
+const START_TIMEOUT = 30_000;
+
 /** One fixed engine build and one fixed model, both served by the app itself. */
 function getWorker(): Promise<Worker> {
-  worker ??= createWorker("por", 1, {
+  if (worker) return worker;
+  const started = createWorker("por", 1, {
     workerPath: asset("tesseract/worker.min.js"),
     corePath: asset("tesseract/tesseract-core-simd-lstm.wasm.js"),
     langPath: asset("tesseract"),
     workerBlobURL: false,
     cacheMethod: "none",
   });
-  return worker;
+  // A missing file can leave the engine silent for ever instead of failing.
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("O OCR não iniciou")), START_TIMEOUT);
+  });
+  const attempt = Promise.race([started, late]).finally(() => clearTimeout(timer));
+  worker = attempt;
+  // The next file tries again.
+  attempt.catch(() => {
+    if (worker === attempt) worker = undefined;
+  });
+  return attempt;
 }
 
 /** Frees the OCR engine. The next scan starts it again. */
@@ -30,13 +44,13 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.le
 export async function recognise(
   canvas: HTMLCanvasElement,
   page: number,
-  options: { scale: number; offsetX?: number; offsetY?: number; sparse?: boolean },
+  options: { scale: number; offsetX?: number; offsetY?: number; sparse?: boolean; block?: boolean },
 ): Promise<PageText> {
   const engine = await getWorker();
   await engine.setParameters({
-    tessedit_pageseg_mode: options.sparse ? PSM.SPARSE_TEXT : PSM.SINGLE_COLUMN,
+    tessedit_pageseg_mode: options.sparse ? PSM.SPARSE_TEXT : options.block ? PSM.SINGLE_BLOCK : PSM.SINGLE_COLUMN,
     tessedit_char_whitelist: "",
-    user_defined_dpi: String(Math.round(options.scale * 72)),
+    user_defined_dpi: String(Math.min(2400, Math.max(70, Math.round(options.scale * 72)))),
   });
   const { data } = await engine.recognize(canvas, {}, { blocks: true, text: false });
   const found = (data.blocks ?? []).flatMap((b) =>

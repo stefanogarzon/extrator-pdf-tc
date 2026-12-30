@@ -1,7 +1,8 @@
 import { CONCEPTS, NOT_A_SIZE, OCR_LIMITS, QUALIFIERS, SIDE, type Concept, type Qualifier } from "./dictionary";
 import { boxOf, textHeight, toCells, toRows } from "./layout";
 import { findMeasures, type Measure } from "./measures";
-import { canonical, fold } from "./text";
+import { Budget, usableWords } from "./limits";
+import { canonical, fold, trimEnd } from "./text";
 import { extractPhrases } from "./phrases";
 import type { Candidate, PageText, Unit, Word } from "./types";
 
@@ -113,12 +114,13 @@ function findContext(
   const own = segments[index]!;
   const sinusOnly = qualifiers.some((q) => q === "left" || q === "right" || q === "non");
   const tolerance = 6;
+  let first = index;
+  while (first > 0 && own.row - segments[first - 1]!.row <= 8) first--;
   const options = segments
-    .slice(0, index)
+    .slice(first, index)
     .filter(
       (s) =>
         s.concept &&
-        own.row - s.row <= 8 &&
         s.x0 <= own.x0 + tolerance &&
         s.concept.shape === "diameters" &&
         (!sinusOnly || s.concept.id === "sinus"),
@@ -144,7 +146,11 @@ function findContext(
 function assignSides(segments: Segment[]): void {
   let header: { side: "left" | "right"; x: number }[] = [];
   const rows = new Map<number, Segment[]>();
-  for (const s of segments) rows.set(s.row, [...(rows.get(s.row) ?? []), s]);
+  for (const s of segments) {
+    const row = rows.get(s.row);
+    if (row) row.push(s);
+    else rows.set(s.row, [s]);
+  }
   for (const row of rows.values()) {
     const words = row.flatMap((s) => s.words.map((w) => fold(w.text)));
     if (words.length === 2 && words.every((w) => /^(right|left|direit[ao]|esquerd[ao])$/.test(w))) {
@@ -213,7 +219,11 @@ function readSegment(
   for (const read of findMeasures(text, ocr)) {
     let m = read;
     // "40 mm above the annulus" and "@4mm" are part of a label, not a value.
-    if (/^\s*(acima|abaixo|above|below)\b/.test(text.slice(m.end)) || /@\s?$/.test(text.slice(0, m.start))) continue;
+    if (
+      /^\s*(acima|abaixo|above|below)\b/.test(text.slice(m.end)) ||
+      /@\s?$/.test(text.slice(Math.max(0, m.start - 2), m.start))
+    )
+      continue;
     const between = text.slice(cursor, m.start);
     const scope = lastSentence(text.slice(labelStart, m.start));
     const fresh = lastSentence(between);
@@ -237,7 +247,7 @@ function readSegment(
       pending = true;
     }
     if (!concept || !pending) continue;
-    if (NOT_A_SIZE.test(fresh.replace(/.*:/, "") || fresh) && !found.length) continue;
+    if (NOT_A_SIZE.test(fresh.slice(fresh.lastIndexOf(":") + 1) || fresh) && !found.length) continue;
     // "area/perimeter: 454 mm/80 mm" with the square lost: the first value is still the area.
     const squareLost = m.kind === "length" && quals.join() === "area,perimeter";
     if (squareLost) m = { ...m, kind: "area" };
@@ -274,20 +284,20 @@ function rawText(segment: Segment, m: Measure): string {
   const words = [...new Set(segment.owner.slice(m.start, m.end))].map((i) => segment.words[i]!.text);
   const joined = words.join(" ");
   const start = joined.search(/\d/);
-  return joined
-    .slice(Math.max(0, start))
-    .replace(/[|),;.]+$/, "")
-    .trim();
+  return trimEnd(joined.slice(Math.max(0, start)), "|),;.").trim();
 }
 
 export function extractCandidates(pages: PageText[]): Candidate[] {
   const out: Candidate[] = [];
-  for (const page of pages) {
+  const budget = new Budget();
+  for (const read of pages) {
+    budget.add(read);
+    const page = { ...read, words: usableWords(read.words) };
     const segments = toSegments(page);
     assignSides(segments);
     const resolved = new Map<number, Segment>();
     segments.forEach((_, index) => readSegment(segments, index, resolved, (c) => out.push(c)));
-    out.push(...extractPhrases(page, segments));
+    for (const c of extractPhrases(page, segments)) out.push(c);
   }
   return out;
 }

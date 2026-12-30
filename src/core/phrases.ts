@@ -1,6 +1,6 @@
 import { boxOf } from "./layout";
 import { limitWarning, type Segment } from "./extract";
-import { fold } from "./text";
+import { fold, trimEnd } from "./text";
 import type { Candidate, PageText, Unit, Word } from "./types";
 
 const GRADE =
@@ -76,10 +76,7 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
       unit,
       source: page.source,
       box: boxOf(used),
-      raw: used
-        .map((w) => w.text)
-        .join(" ")
-        .replace(/[,;.]+$/, ""),
+      raw: trimEnd(used.map((w) => w.text).join(" "), ",;."),
       confidence: Math.min(...used.map((w) => w.confidence)),
       warnings: [],
     };
@@ -103,10 +100,10 @@ export function extractPhrases(page: PageText, segments: Segment[]): Candidate[]
   );
   out.push(...(exact.length ? exact : phaseSeen));
 
-  for (const s of segments) {
+  for (const [index, s] of segments.entries()) {
     if (!s.concept?.sided || !s.side) continue;
     const grade = new RegExp(`calcification:? (${GRADES})\\b`).exec(s.text);
-    const next = grade ? null : /calcification:?$/.test(s.text) ? segments[segments.indexOf(s) + 1] : null;
+    const next = grade ? null : /calcification:?$/.test(s.text) ? segments[index + 1] : null;
     const hit =
       grade?.[1] ?? (next && next.row === s.row ? new RegExp(`^(${GRADES})$`).exec(next.text)?.[1] : undefined);
     if (!hit) continue;

@@ -19,7 +19,13 @@ export const formatValue = (r: FieldResult): string => {
     : value.join(" x ").replace(/\./g, ",");
 };
 
-const cell = (text: string) => `"${(/^[=+\-@]/.test(text) ? "'" + text : text).replace(/"/g, '""')}"`;
+/**
+ * A formula must not start a cell, nor follow a separator inside one: a spreadsheet set to another
+ * separator would cut the cell there.
+ */
+const defuse = (text: string) =>
+  text.replace(/(^|[,;\t\r\n"])([^\S\t\r\n]*)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])/g, "$1$2'");
+const cell = (text: string) => `"${defuse(text).replace(/"/g, '""')}"`;
 
 /** Doubtful values leave marked, so a spreadsheet never mistakes them for reviewed data. */
 export function toCsv(rows: Reviewed[]): string {

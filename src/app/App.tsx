@@ -8,7 +8,10 @@ import { openPdf, readReport, renderPage } from "../engine";
 const VIEW_SCALE = 1.6;
 const STATUS = { found: "Encontrado", confirm: "Conferir", ambiguous: "Ambíguo", missing: "Ausente" };
 const labels = new Map(FIELDS.map((f) => [f.id, f]));
-type Edits = Record<string, { final?: string; reviewed?: boolean }>;
+/** `seen` is what the reader had on screen when accepting; if the reading changes, the mark no longer holds. */
+type Edits = Record<string, { final?: string; seen?: string }>;
+const shown = (r: FieldResult) =>
+  JSON.stringify([r.status, r.best?.value, r.best?.warnings, r.others.map((o) => o.value)]);
 
 export function App() {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -57,7 +60,7 @@ export function App() {
   const rows: Reviewed[] = fields.map((f) => ({
     ...f,
     final: edits[f.field]?.final ?? formatValue(f),
-    reviewed: edits[f.field]?.reviewed ?? false,
+    reviewed: edits[f.field]?.seen === shown(f),
   }));
   const pending = rows.filter((r) => !r.reviewed && (r.status === "confirm" || r.status === "ambiguous")).length;
   const edit = (field: string, change: Edits[string]) =>
@@ -178,7 +181,7 @@ function Row({
           aria-label={label}
           value={row.final}
           onFocus={onShow}
-          onChange={(e) => onEdit({ final: e.target.value, reviewed: true })}
+          onChange={(e) => onEdit({ final: e.target.value, seen: shown(row) })}
         />
         <span className="unit">{row.best?.unit}</span>
       </td>
@@ -193,7 +196,7 @@ function Row({
               <small key={w}>{w}</small>
             ))}
             {other && <small>Também lido: {other}</small>}
-            {!row.reviewed && <button onClick={() => onEdit({ reviewed: true })}>Está certo</button>}
+            {!row.reviewed && <button onClick={() => onEdit({ seen: shown(row) })}>Está certo</button>}
           </>
         )}
       </td>

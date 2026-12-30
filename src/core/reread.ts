@@ -1,3 +1,5 @@
+import { editDistance, fold } from "./text";
+
 /** Digits of a value, without the units, so two readings can be compared. */
 export const digitsOf = (text: string) =>
   text
@@ -10,3 +12,42 @@ export const sameDigits = (first: string, second: string) => {
   const wanted = digitsOf(first);
   return wanted.length > 0 && digitsOf(second).includes(wanted);
 };
+
+const numbersOf = (text: string) =>
+  (
+    text
+      .toLowerCase()
+      .replace(/([cm]m)\s?[2²](?!\d)/g, "$1 ")
+      .match(/\d+(?:[.,]\d+)?/g) ?? []
+  ).map((n) => n.replace(",", "."));
+
+/** True when a wider second reading holds every number of the first, whole. */
+export const sameNumbers = (first: string, second: string): boolean => {
+  const wanted = numbersOf(first);
+  const seen = new Set(numbersOf(second));
+  return wanted.length > 0 && wanted.every((n) => seen.has(n));
+};
+
+/** Words one letter away from their opposite, or that carry the whole value. They must be read exactly. */
+const DECISIVE =
+  /^(lao|rao|oae|oad|cran\w*|caud\w*|com|sem|non|no|none|tri\w*|bi\w*|tres|dois|sistole|diastole|ausente|trace|mild|moderate|severe|(minim|discret|moderad|acentuad)[ao]s?|leves?|importantes?|graves?|sever[ao]s?)$/;
+
+/**
+ * True when a second reading of a text value agrees. Letters may differ a little, numbers may not.
+ */
+export function sameText(first: string, second: string): boolean {
+  const [a, b] = [fold(first), fold(second)];
+  // Whole numbers in the same order: "LAO 3 CRAN 7" is not "LAO 7 CRAN 3".
+  const seen = b.match(/\d+/g) ?? [];
+  let at = 0;
+  for (const number of a.match(/\d+/g) ?? []) {
+    while (at < seen.length && seen[at] !== number) at++;
+    if (at++ >= seen.length) return false;
+  }
+  const words = new Set(b.match(/[a-z]+/g));
+  if (!(a.match(/[a-z]+/g) ?? []).every((word) => !DECISIVE.test(word) || words.has(word))) return false;
+  const letters = (text: string) => text.replace(/[^a-z]/g, "").slice(0, 200);
+  const [x, y] = [letters(a), letters(b)];
+  const limit = Math.max(1, Math.floor(x.length * 0.3));
+  return y.includes(x) || editDistance(x, y, limit) <= limit;
+}

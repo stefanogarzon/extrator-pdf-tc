@@ -32,19 +32,27 @@ const splittable = [...known].filter((word) => word.length >= 4 || word === "do"
 
 function splitGlued(word: string): string[] | null {
   if (word.length < 8) return null;
-  const best: (string[] | null)[] = [[]];
+  // Per position: how many pieces lead there and the last of them.
+  const count: number[] = [0];
+  const last: string[] = [""];
   for (let end = 1; end <= word.length; end++) {
-    best[end] = null;
+    count[end] = Infinity;
     for (const piece of splittable) {
       const start = end - piece.length;
-      const head = start >= 0 ? best[start] : null;
-      if (head && word.startsWith(piece, start) && (!best[end] || head.length + 1 < best[end]!.length))
-        best[end] = [...head, piece];
+      if (start < 0 || !word.startsWith(piece, start) || count[start]! + 1 >= count[end]!) continue;
+      count[end] = count[start]! + 1;
+      last[end] = piece;
     }
   }
-  return best[word.length] ?? null;
+  if (count[word.length] === Infinity) return null;
+  const pieces: string[] = [];
+  for (let end = word.length; end > 0; end -= last[end]!.length) pieces.unshift(last[end]!);
+  return pieces;
 }
 
+/** Longest word worth correcting: a few labels with their spaces lost. */
+const LONGEST_LABEL = 60;
+const CACHE_SIZE = 5_000;
 const cache = new Map<string, string>();
 
 /**
@@ -52,7 +60,7 @@ const cache = new Map<string, string>();
  * min/max, short acronyms) are never corrected, and a tie between two dictionary words is left alone.
  */
 export function canonicalWord(word: string): string {
-  if (known.has(word)) return word;
+  if (known.has(word) || word.length > LONGEST_LABEL) return word;
   const letters = word.replace(/0/g, "o").replace(/1/g, "l").replace(/5/g, "s");
   if (letters !== word && word.length >= 4 && FUZZY_WORDS.includes(letters)) return letters;
   if (word.length < 5) return word;
@@ -74,13 +82,21 @@ export function canonicalWord(word: string): string {
     }
     if (best <= limit && !tie && !EXACT_WORDS.includes(match)) result = match;
   }
+  if (cache.size >= CACHE_SIZE) cache.clear();
   cache.set(word, result);
   return result;
 }
 
 /** Folds and canonicalises the letters of a text; anything with a value in it is left as read. */
 export function canonical(text: string): string {
-  return fold(text).replace(/[a-z0-9]*[a-z][a-z0-9]*/g, (word) =>
-    /\d.*\d|^\d/.test(word) && !/^[a-z]{3,}/.test(word) ? word : canonicalWord(word),
+  return fold(text).replace(/[a-z0-9]+/g, (word) =>
+    !/[a-z]/.test(word) || (/^\d|\d.*\d/.test(word) && !/^[a-z]{3,}/.test(word)) ? word : canonicalWord(word),
   );
+}
+
+/** Drops the given characters from the end. A regular expression would be quadratic here. */
+export function trimEnd(text: string, characters: string): string {
+  let end = text.length;
+  while (end > 0 && characters.includes(text[end - 1]!)) end--;
+  return text.slice(0, end);
 }

@@ -2,12 +2,14 @@ import * as pdfjs from "pdfjs-dist";
 import { asset } from "./assets";
 import { ANGLE_LABEL, figureAngle, figureRegions, type AngleReading, type FigureRegion } from "./core/figures";
 import { extractCandidates } from "./core/extract";
-import { sameDigits } from "./core/reread";
+import { Budget, LIMITS, ReportTooLargeError } from "./core/limits";
+import { sameDigits, sameNumbers, sameText } from "./core/reread";
 import { resolve } from "./core/resolve";
 import { fold } from "./core/text";
-import type { Candidate, FieldResult, PageText } from "./core/types";
+import type { Box, Candidate, FieldResult, PageText } from "./core/types";
 import { crop, CROP_MARGIN, OCR_SCALE, readIsolated, recognise, rereadDigits } from "./ocr";
-import { largestImageShare, needsOcr, readTextLayer } from "./pdf/native";
+import { inspectPage, needsOcr } from "./pdf/inspect";
+import { readTextLayer } from "./pdf/native";
 
 export interface Progress {
   fields: FieldResult[];
@@ -40,21 +42,125 @@ export async function renderPage(
   return canvas;
 }
 
-async function checkDigits(canvas: HTMLCanvasElement, candidates: Candidate[]): Promise<void> {
+interface Picture {
+  canvas: HTMLCanvasElement;
+  scale: number;
+}
+
+/** 300 dpi, or less when the page is declared so large that the picture would not fit in memory. */
+async function renderForOcr(doc: pdfjs.PDFDocumentProxy, number: number): Promise<Picture> {
+  const { width, height } = (await doc.getPage(number)).getViewport({ scale: 1 });
+  const scale = Math.min(OCR_SCALE, 5_000 / Math.max(width, height));
+  return { canvas: await renderPage(doc, number, scale), scale };
+}
+
+async function checkDigits(
+  { canvas, scale }: Picture,
+  candidates: Candidate[],
+  cancelled: () => boolean,
+): Promise<void> {
   const seen = new Map<string, string>();
   for (const c of candidates) {
+    if (cancelled()) return;
     if (typeof c.value === "string") continue;
     const id = JSON.stringify(c.box);
-    if (!seen.has(id)) seen.set(id, await rereadDigits(crop(canvas, OCR_SCALE, c.box, 2, 2)));
+    if (!seen.has(id)) {
+      if (seen.size >= MAX_CHECKS) {
+        c.warnings.push("Sem segunda leitura");
+        continue;
+      }
+      seen.set(id, await rereadDigits(crop(canvas, scale, c.box, 2, 2)));
+    }
     const second = seen.get(id)!;
     if (!sameDigits(c.raw, second)) c.warnings.push(second ? `Segunda leitura: ${second}` : "Segunda leitura vazia");
   }
 }
 
-async function readFigure(canvas: HTMLCanvasElement, region: FigureRegion): Promise<Candidate[]> {
-  const margin = CROP_MARGIN / OCR_SCALE;
-  const text = await recognise(crop(canvas, OCR_SCALE, region.box, 1, 0), region.box.page, {
-    scale: OCR_SCALE,
+/** More than any report has. What exceeds it is left as doubtful instead of keeping the OCR busy for hours. */
+const MAX_CHECKS = 400;
+const MAX_FIGURES = 12;
+
+/** The place of a word inside its line is an estimate; its picture may be this far to either side. */
+const DRIFT = 14;
+
+/** Reads what the page shows at the place of a value. Numbers further away belong to other values. */
+async function readPlace({ canvas, scale }: Picture, box: Box, side: number, zoom: number): Promise<string> {
+  const area = { ...box, x0: Math.max(0, box.x0 - side), x1: box.x1 + side };
+  const margin = CROP_MARGIN / (scale * zoom);
+  const text = await recognise(crop(canvas, scale, area, zoom, 2), box.page, {
+    scale: scale * zoom,
+    offsetX: Math.max(0, area.x0 - 2) - margin,
+    offsetY: Math.max(0, area.y0 - 2) - margin,
+    block: true,
+  });
+  return text.words
+    .filter((w) => w.x1 > box.x0 - DRIFT && w.x0 < box.x1 + DRIFT)
+    .map((w) => w.text)
+    .join(" ");
+}
+
+/**
+ * Compares native values with what the page shows. The text layer can hold text that is covered, drawn
+ * in white or mapped to other characters; then the picture disagrees and the value becomes ambiguous.
+ * Returns false when the OCR engine does not work.
+ */
+async function checkNative(
+  doc: pdfjs.PDFDocumentProxy,
+  candidates: Candidate[],
+  cancelled: () => boolean,
+): Promise<boolean> {
+  const boxes = new Map<string, Candidate[]>();
+  for (const c of candidates) {
+    const id = JSON.stringify([c.box, typeof c.value === "string"]);
+    const same = boxes.get(id);
+    if (same) same.push(c);
+    else boxes.set(id, [c]);
+  }
+  const groups = [...boxes.values()].sort((a, b) => a[0]!.box.page - b[0]!.box.page);
+  const doubt = (group: Candidate[], warning: string) => {
+    for (const c of group) c.warnings.push(warning);
+  };
+  let shown: (Picture & { page: number }) | undefined;
+  for (const [index, group] of groups.entries()) {
+    if (cancelled()) return true;
+    const { box, raw, value } = group[0]!;
+    if (index >= MAX_CHECKS) {
+      doubt(group, "Não comparado com a imagem da página");
+      continue;
+    }
+    try {
+      if (shown?.page !== box.page) shown = { page: box.page, ...(await renderForOcr(doc, box.page)) };
+      const words = typeof value === "string";
+      let agrees = false;
+      let second = "";
+      // Most values agree at the first look. The others get different views before being called doubtful.
+      for (const [side, zoom] of [
+        [DRIFT, 1],
+        [DRIFT, 2],
+        [80, 1],
+        [80, 1.5],
+        [5, 2],
+        [5, 0.7],
+      ] as const) {
+        const reading = await readPlace(shown, box, side, zoom);
+        second ||= reading;
+        agrees = words ? sameText(raw, reading) : sameNumbers(raw, reading);
+        if (agrees) break;
+      }
+      if (!agrees) doubt(group, `A imagem da página mostra: ${second.slice(0, 60) || "nada legível"}`);
+    } catch {
+      // Without OCR the text values are still useful, but none of them is certain.
+      for (const rest of groups.slice(index)) doubt(rest, "Não comparado com a imagem da página");
+      return false;
+    }
+  }
+  return true;
+}
+
+async function readFigure({ canvas, scale }: Picture, region: FigureRegion): Promise<Candidate[]> {
+  const margin = CROP_MARGIN / scale;
+  const text = await recognise(crop(canvas, scale, region.box, 1, 0), region.box.page, {
+    scale,
     offsetX: region.box.x0 - margin,
     offsetY: region.box.y0 - margin,
     sparse: true,
@@ -71,48 +177,58 @@ async function readFigure(canvas: HTMLCanvasElement, region: FigureRegion): Prom
       y0: word.y1 - 10,
       y1: word.y1 + 2,
     };
-    const values = await readIsolated((zoom) => crop(canvas, OCR_SCALE, box, zoom, 0, 0));
+    const values = await readIsolated((zoom) => crop(canvas, scale, box, zoom, 0, 0));
     readings.push({ name, values, confidence: word.confidence, box: { ...box, x0: word.x0 } });
   }
   return figureAngle(region, readings);
 }
 
-/** Native text answers at once; OCR pages and figures are added as they finish. */
+/**
+ * Native text answers at once. It is then compared with the page, and OCR pages and figures are added as
+ * they finish, so a status can still change until `done`.
+ */
 export async function readReport(
   doc: pdfjs.PDFDocumentProxy,
   report: (progress: Progress) => void = () => undefined,
   cancelled: () => boolean = () => false,
 ): Promise<FieldResult[]> {
+  if (doc.numPages > LIMITS.pages) throw new ReportTooLargeError();
+  const budget = new Budget();
   const native: PageText[] = [];
   const scans: number[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
     const text = await readTextLayer(page);
-    if (needsOcr(text, await largestImageShare(page, pdfjs.OPS))) scans.push(n);
+    budget.add(text);
+    if (needsOcr(text, await inspectPage(page, pdfjs.OPS))) scans.push(n);
     else native.push(text);
   }
   const candidates = extractCandidates(native);
-  const regions = native.flatMap(figureRegions);
+  const regions = native.flatMap(figureRegions).slice(0, MAX_FIGURES);
   const figurePages = [...new Set(regions.map((r) => r.box.page))];
   const total = scans.length + figurePages.length;
   let step = 0;
   const tell = (message: string, done = false) => report({ fields: resolve(candidates), message, done });
-  tell(total ? "Texto lido. Iniciando OCR…" : "Pronto", total === 0);
+  tell("Texto lido. Comparando com a imagem…");
+  const ocrWorks = await checkNative(doc, candidates, cancelled);
+  if (cancelled()) return [];
 
   for (const n of scans) {
     if (cancelled()) return [];
     tell(`OCR: ${++step} de ${total}`);
-    const canvas = await renderPage(doc, n, OCR_SCALE);
-    const found = extractCandidates([await recognise(canvas, n, { scale: OCR_SCALE })]);
-    await checkDigits(canvas, found);
+    const picture = await renderForOcr(doc, n);
+    const found = extractCandidates([await recognise(picture.canvas, n, { scale: picture.scale })]);
+    await checkDigits(picture, found, cancelled);
     candidates.push(...found);
   }
-  for (const n of figurePages) {
+  for (const n of ocrWorks ? figurePages : []) {
     if (cancelled()) return [];
     tell(`OCR: ${++step} de ${total}`);
-    const canvas = await renderPage(doc, n, OCR_SCALE);
-    for (const region of regions.filter((r) => r.box.page === n))
-      candidates.push(...(await readFigure(canvas, region)));
+    const picture = await renderForOcr(doc, n);
+    for (const region of regions.filter((r) => r.box.page === n)) {
+      if (cancelled()) return [];
+      candidates.push(...(await readFigure(picture, region)));
+    }
   }
   const fields = resolve(candidates);
   report({ fields, message: "Pronto", done: true });

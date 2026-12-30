@@ -147,3 +147,108 @@ test("a file that is not a PDF gives a message", async ({ page }) => {
   });
   await expect(page.getByRole("status")).toContainText("Não foi possível ler o PDF");
 });
+
+test("text that the page does not show is not stated as certain", async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const sheet = doc.addPage([595, 842]);
+  // White text under a visible number that is only a drawing.
+  sheet.drawText("Altura do seio de Valsalva: 18,5 mm", { x: 60, y: 700, size: 11, font, color: rgb(1, 1, 1) });
+  const png = await picture(page, [[[5, "Altura do seio de Valsalva: 24,1 mm"]]], {
+    w: 260,
+    h: 70,
+    step: 10,
+    size: 11,
+  });
+  sheet.drawImage(await doc.embedPng(png), { x: 55, y: 690, width: 260, height: 70, opacity: 0.99 });
+  sheet.drawText("Altura da coronaria direita: 15,5 mm", { x: 60, y: 600, size: 11, font });
+  const rows = await open(page, Buffer.from(await doc.save()));
+  expect(rows.find((r) => r.field === "sinusHeight")).toMatchObject({ status: "ambiguous" });
+  expect(rows.find((r) => r.field === "rcaHeight")).toMatchObject({ status: "found", value: [15.5] });
+});
+
+test("a scan cut in strips goes to OCR even with a text layer", async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const sheet = doc.addPage([595, 842]);
+  sheet.drawText("Anel sistole 99,9x88,8mm Escore de calcio de 7 Agatston", { x: 40, y: 700, size: 10, font });
+  const top = await picture(page, scanned, { w: 595, h: 421, step: 24, size: 11 });
+  const blank = await picture(page, [], { w: 595, h: 421, step: 24, size: 11 });
+  sheet.drawImage(await doc.embedPng(top), { x: 0, y: 421, width: 595, height: 421 });
+  sheet.drawImage(await doc.embedPng(blank), { x: 0, y: 0, width: 595, height: 421 });
+  const rows = await open(page, Buffer.from(await doc.save()));
+  expect(rows.filter((r) => r.status === "found")).toEqual([]);
+  expect(asObject(rows)).toMatchObject({ "annulus.min": [21.4], "annulus.max": [26.8] });
+});
+
+test("a review mark does not pass to a reading that arrives later", async ({ page }) => {
+  const png = await picture(page, [[[40, "Altura do seio de Valsalva: 21,5 mm"]]], {
+    w: 595,
+    h: 842,
+    step: 24,
+    size: 12,
+  });
+  const doc = await PDFDocument.load(await textPdf([[[[60, "Altura do seio de Valsalva: 18,5 mm"]]]]));
+  doc.addPage([595, 842]).drawImage(await doc.embedPng(png), { x: 0, y: 0, width: 595, height: 842 });
+  await page.setInputFiles("input[type=file]", {
+    name: "r.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await doc.save()),
+  });
+  const row = page.locator("tr[data-field='sinusHeight']");
+  await row.getByRole("textbox").fill("18,6");
+  await expect(row.getByText("Conferido")).toBeVisible();
+  await expect(page.locator("[role=status][data-done=true]")).toBeAttached({ timeout: 30_000 });
+  await expect(row.getByText("Ambíguo")).toBeVisible();
+  await expect(row.getByRole("textbox")).toHaveValue("18,6");
+});
+
+test("a page declared far too large is still read", async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  doc.addPage([14000, 14000]).drawText("Altura do seio de Valsalva: 18,5 mm", { x: 600, y: 7000, size: 200, font });
+  const rows = await open(page, Buffer.from(await doc.save()));
+  expect(asObject(rows)).toEqual({ sinusHeight: [18.5] });
+});
+
+test("an oversized document is refused with a message", async ({ page }) => {
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < 301; i++) doc.addPage([100, 100]);
+  await page.setInputFiles("input[type=file]", {
+    name: "x.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await doc.save()),
+  });
+  await expect(page.getByRole("status")).toContainText("grande demais");
+});
+
+test("a number further along the row does not confirm a value", async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const sheet = doc.addPage([595, 842]);
+  sheet.drawText("Altura do seio de Valsalva: 26,8 mm", { x: 60, y: 700, size: 11, font, color: rgb(1, 1, 1) });
+  const drawn: Line[] = [
+    [
+      [5, "Altura do seio de Valsalva: 24,1 mm"],
+      [235, "26,8 mm"],
+    ],
+  ];
+  const png = await picture(page, drawn, { w: 320, h: 70, step: 10, size: 11 });
+  sheet.drawImage(await doc.embedPng(png), { x: 55, y: 690, width: 320, height: 70 });
+  sheet.drawText("Laudo de exemplo com texto nativo nesta linha", { x: 60, y: 600, size: 11, font });
+  const rows = await open(page, Buffer.from(await doc.save()));
+  expect(rows.find((r) => r.field === "sinusHeight")).toMatchObject({ status: "ambiguous" });
+});
+
+test("without the OCR files a text report still comes out, with nothing certain", async ({ page }) => {
+  await page.route("**/vendor/tesseract/**", (route) => route.fulfill({ status: 404 }));
+  await page.setInputFiles("input[type=file]", {
+    name: "r.pdf",
+    mimeType: "application/pdf",
+    buffer: await textPdf([protocol]),
+  });
+  await expect(page.locator("[role=status][data-done=true]")).toBeAttached({ timeout: 35_000 });
+  await expect(page.locator("tr[data-status=found]")).toHaveCount(0);
+  await expect(page.locator("tr[data-field='annulus.area']")).toHaveAttribute("data-value", "[488]");
+  errors = []; // the missing file is reported in the console, as it should
+});
