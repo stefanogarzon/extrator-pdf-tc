@@ -21,11 +21,14 @@ const numbersOf = (text: string) =>
       .match(/\d+(?:[.,]\d+)?/g) ?? []
   ).map((n) => n.replace(",", "."));
 
-/** True when a wider second reading holds every number of the first, whole. */
+const unitsOf = (text: string) => new Set(text.toLowerCase().match(/[cm]m/g));
+
+/** True when a second reading holds every number of the first, whole, and in the same unit. */
 export const sameNumbers = (first: string, second: string): boolean => {
   const wanted = numbersOf(first);
   const seen = new Set(numbersOf(second));
-  return wanted.length > 0 && wanted.every((n) => seen.has(n));
+  const units = unitsOf(second);
+  return wanted.length > 0 && wanted.every((n) => seen.has(n)) && [...unitsOf(first)].every((u) => units.has(u));
 };
 
 /** Words one letter away from their opposite, or that carry the whole value. They must be read exactly. */

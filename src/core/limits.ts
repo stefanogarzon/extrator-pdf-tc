@@ -25,9 +25,14 @@ export class Budget {
   private chars = 0;
 
   add(page: PageText): void {
+    this.pages += 1;
+    this.addText(page);
+  }
+
+  /** Text found later by OCR on a page that was already counted. */
+  addText(page: PageText): void {
     let chars = 0;
     for (const word of page.words) chars += word.text.length;
-    this.pages += 1;
     this.words += page.words.length;
     this.chars += chars;
     if (

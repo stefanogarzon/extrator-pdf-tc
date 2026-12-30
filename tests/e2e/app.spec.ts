@@ -222,6 +222,21 @@ test("an oversized document is refused with a message", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText("grande demais");
 });
 
+test("a warning that arrives later reopens the review", async ({ page }) => {
+  const doc = await PDFDocument.load(await textPdf([protocol]));
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const sheet = doc.insertPage(0, [595, 842]);
+  sheet.drawText("Altura do seio de Valsalva: 18,5 mm", { x: 60, y: 700, size: 11, font, color: rgb(1, 1, 1) });
+  sheet.drawText("Laudo de exemplo com texto nativo nesta linha", { x: 60, y: 600, size: 11, font });
+  const buffer = Buffer.from(await doc.save());
+  await page.setInputFiles("input[type=file]", { name: "r.pdf", mimeType: "application/pdf", buffer });
+  const row = page.locator("tr[data-field='sinusHeight']");
+  await row.getByRole("textbox").fill("18,6");
+  await expect(row.getByText("Conferido")).toBeVisible();
+  await expect(page.locator("[role=status][data-done=true]")).toBeAttached({ timeout: 30_000 });
+  await expect(row.getByText("Ambíguo")).toBeVisible();
+});
+
 test("a number further along the row does not confirm a value", async ({ page }) => {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);

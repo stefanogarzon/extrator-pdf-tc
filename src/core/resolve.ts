@@ -2,6 +2,9 @@ import { CORE_FIELDS, FIELDS } from "./dictionary";
 import { extractCandidates } from "./extract";
 import type { Candidate, FieldResult, PageText } from "./types";
 
+/** A copy: a warning added later must not reach a result that is already on screen. */
+const copy = (c: Candidate): Candidate => ({ ...c, warnings: [...c.warnings] });
+
 const key = (c: Candidate) => JSON.stringify(c.value);
 
 /** One result per field. Different values for the same field are shown, never silently chosen. */
@@ -28,7 +31,7 @@ export function resolve(candidates: Candidate[]): FieldResult[] {
     const seen = new Set([key(best)]);
     const others = ranked.filter((c) => !seen.has(key(c)) && seen.add(key(c)));
     const status = others.length || best.warnings.length ? "ambiguous" : best.source === "ocr" ? "confirm" : "found";
-    return [{ field: id, status, best, others }];
+    return [{ field: id, status, best: copy(best), others: others.map(copy) }];
   });
 }
 

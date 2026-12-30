@@ -157,6 +157,8 @@ function Row({
   onShow: () => void;
   onEdit: (c: Edits[string]) => void;
 }) {
+  // What is on screen now, not what the row may hold by the time of the click.
+  const seen = shown(row);
   const doubtful = row.status === "confirm" || row.status === "ambiguous";
   const label = labels.get(row.field)!.label;
   const other = row.others
@@ -181,7 +183,7 @@ function Row({
           aria-label={label}
           value={row.final}
           onFocus={onShow}
-          onChange={(e) => onEdit({ final: e.target.value, seen: shown(row) })}
+          onChange={(e) => onEdit({ final: e.target.value, seen })}
         />
         <span className="unit">{row.best?.unit}</span>
       </td>
@@ -196,7 +198,7 @@ function Row({
               <small key={w}>{w}</small>
             ))}
             {other && <small>Também lido: {other}</small>}
-            {!row.reviewed && <button onClick={() => onEdit({ seen: shown(row) })}>Está certo</button>}
+            {!row.reviewed && <button onClick={() => onEdit({ seen })}>Está certo</button>}
           </>
         )}
       </td>

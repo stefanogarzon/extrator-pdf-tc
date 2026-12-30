@@ -57,6 +57,8 @@ async function renderForOcr(doc: pdfjs.PDFDocumentProxy, number: number): Promis
 async function checkDigits(
   { canvas, scale }: Picture,
   candidates: Candidate[],
+  /** Shared by all the pages of a document. */
+  rereads: { left: number },
   cancelled: () => boolean,
 ): Promise<void> {
   const seen = new Map<string, string>();
@@ -65,10 +67,11 @@ async function checkDigits(
     if (typeof c.value === "string") continue;
     const id = JSON.stringify(c.box);
     if (!seen.has(id)) {
-      if (seen.size >= MAX_CHECKS) {
+      if (rereads.left <= 0) {
         c.warnings.push("Sem segunda leitura");
         continue;
       }
+      rereads.left--;
       seen.set(id, await rereadDigits(crop(canvas, scale, c.box, 2, 2)));
     }
     const second = seen.get(id)!;
@@ -213,12 +216,15 @@ export async function readReport(
   const ocrWorks = await checkNative(doc, candidates, cancelled);
   if (cancelled()) return [];
 
+  const rereads = { left: MAX_CHECKS };
   for (const n of scans) {
     if (cancelled()) return [];
     tell(`OCR: ${++step} de ${total}`);
     const picture = await renderForOcr(doc, n);
-    const found = extractCandidates([await recognise(picture.canvas, n, { scale: picture.scale })]);
-    await checkDigits(picture, found, cancelled);
+    const text = await recognise(picture.canvas, n, { scale: picture.scale });
+    budget.addText(text);
+    const found = extractCandidates([text]);
+    await checkDigits(picture, found, rereads, cancelled);
     candidates.push(...found);
   }
   for (const n of ocrWorks ? figurePages : []) {

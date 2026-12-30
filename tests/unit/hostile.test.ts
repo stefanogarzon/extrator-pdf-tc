@@ -2,7 +2,7 @@ import type { PDFPageProxy } from "pdfjs-dist";
 import { describe, expect, it } from "vitest";
 import { toCsv, type Reviewed } from "../../src/core/export";
 import { extractCandidates } from "../../src/core/extract";
-import { LIMITS, ReportTooLargeError } from "../../src/core/limits";
+import { Budget, LIMITS, ReportTooLargeError } from "../../src/core/limits";
 import { findMeasures } from "../../src/core/measures";
 import { sameNumbers, sameText } from "../../src/core/reread";
 import { extractReport, resolve } from "../../src/core/resolve";
@@ -66,6 +66,13 @@ describe("crafted text does not block the thread", () => {
     });
     quick(() => extractCandidates([page((i) => [10, i * 12])]));
     quick(() => extractCandidates([page((i) => [i * 40, 10])]));
+  });
+  it("counts the text that OCR finds, without counting its page twice", () => {
+    const budget = new Budget();
+    for (let i = 0; i < LIMITS.pages; i++) budget.add(toPage([]));
+    const page = toPage([[[10, "a ".repeat(LIMITS.wordsPerPage)]]]);
+    budget.addText(page);
+    expect(() => Array.from({ length: 20 }, () => budget.addText(page))).toThrow(ReportTooLargeError);
   });
   it("refuses a document over the limits", () => {
     const page = toPage([[[10, "a ".repeat(LIMITS.wordsPerPage + 1)]]]);
@@ -194,11 +201,23 @@ describe("second reading of native values", () => {
     ["sístole", "diástole"],
     ["Tricuspid", "Bicuspid"],
   ])("does not take %s for %s", (first, second) => expect(sameText(first, second)).toBe(false));
+  it("compares the unit", () => {
+    expect(sameNumbers("4,6 cm", "4,6 mm")).toBe(false);
+    expect(sameNumbers("4,6 cm", "4,6")).toBe(false);
+    expect(sameNumbers("4120", "valvar: 4120")).toBe(true);
+  });
   it("compares the decimal mark", () => {
     expect(sameNumbers("1,4 cm", "14 cm")).toBe(false);
     expect(sameNumbers("14 mm", "1.4 mm")).toBe(false);
     expect(sameNumbers("1,4 cm", "1.4 cm")).toBe(true);
   });
+});
+
+it("a result already given does not change when a warning arrives", () => {
+  const late = { ...candidate("sinusHeight", 18.5), warnings: ["first"] };
+  const given = resolve([late]).find((f) => f.field === "sinusHeight")!;
+  late.warnings.push("late");
+  expect(given.best?.warnings).toEqual(["first"]);
 });
 
 it("CSV leaves no formula after any separator", () => {
